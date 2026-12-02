@@ -3,6 +3,8 @@
 纯前端、无业务后端、GitHub Pages 托管、本地优先、离线可用的 iPhone 阅读器。
 书架页严格按设计稿（780×1688，390×844pt）还原；书源规则兼容「阅读」(Legado) 书源 JSON 子集。
 
+**线上地址**：https://astesios.github.io/reader-app/ （Safari 打开 → 分享 → 添加到主屏幕）
+
 ## 快速开始
 
 ```bash
@@ -75,6 +77,8 @@ scripts/           截图脚本（基于 CDP + 本机 Chrome）
 npm run build && npm run preview
 # 2. 另一个终端跑截图（需要本机 Chrome 与 CDP 端口 9333）
 node scripts/shoot.mjs
+#    线上站点渲染检查（先用 --remote-debugging-port=9333 启动 Chrome）
+node scripts/live-check.mjs https://astesios.github.io/reader-app/
 ```
 
 截图落在 `.shots/`：shelf / sources / history / me / detail / reader / shelf-scrolled。
