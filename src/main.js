@@ -1,0 +1,94 @@
+import './styles/tokens.css'
+import './styles/base.css'
+import './styles/components.css'
+import './styles/pages.css'
+import './styles/reader.css'
+
+import { db } from './storage/db.js'
+import { ensureDemoLibrary } from './data/demo.js'
+import { parseHash, startRouter, navigate, currentPath } from './app/router.js'
+import { renderTabbar, bindTabbar } from './ui/tabbar.js'
+import { renderShelf, mountShelf } from './pages/shelf.js'
+import { renderSourcesShell, mountSources } from './pages/sources.js'
+import { renderHistoryShell, mountHistory } from './pages/history.js'
+import { renderMeShell, mountMe } from './pages/me.js'
+import { renderSearch } from './pages/search.js'
+import { renderDetail } from './pages/detail.js'
+import { mountReader } from './pages/reader.js'
+import { registerServiceWorker } from './offline/register.js'
+import { icon } from './ui/icons.js'
+import { esc } from './ui/dom.js'
+
+const app = document.getElementById('app')
+let disposeReader = null
+
+const PAGES = {
+  '/sources': [renderSourcesShell, mountSources],
+  '/history': [renderHistoryShell, mountHistory],
+  '/me': [renderMeShell, mountMe]
+}
+const TAB_PATHS = ['/shelf', '/sources', '/history', '/me']
+
+async function render() {
+  const { path, params } = parseHash()
+
+  // 阅读器全屏，不显示 TabBar
+  if (path.startsWith('/read/')) {
+    await disposeReader?.()
+    disposeReader = null
+    const bookId = path.split('/')[2]
+    app.innerHTML = ''
+    disposeReader = await mountReader(app, { bookId, chapter: params.c })
+    return
+  }
+
+  await disposeReader?.()
+  disposeReader = null
+
+  app.innerHTML = `
+    <div class="view scroll" id="view"></div>
+    <div id="tabbar-slot"></div>
+  `
+  const view = app.querySelector('#view')
+  const tab = TAB_PATHS.find((p) => path === p || path.startsWith(p + '/'))
+  app.querySelector('#tabbar-slot').innerHTML = renderTabbar(tab || '/shelf')
+  bindTabbar(app, navigate)
+
+  try {
+    if (path === '/' || path === '/shelf') {
+      view.innerHTML = renderShelf()
+      await mountShelf(view)
+    } else if (PAGES[path]) {
+      const [shell, mount] = PAGES[path]
+      view.innerHTML = shell()
+      await mount(view, params)
+    } else if (path === '/search') {
+      await renderSearch(view)
+    } else if (path.startsWith('/book/')) {
+      await renderDetail(view, { id: path.split('/')[2] })
+    } else {
+      view.innerHTML = `<div class="empty" style="padding-top:140px">${icon('info')}<p>页面不存在</p>
+        <button class="pill" id="go-home" style="margin-top:12px">回到书架</button></div>`
+      view.querySelector('#go-home').addEventListener('click', () => navigate('/shelf'))
+    }
+  } catch (err) {
+    console.error(err)
+    view.innerHTML = `<div class="empty" style="padding-top:120px">${icon('info')}<p>${esc(
+      err.message || '页面加载失败'
+    )}</p></div>`
+  }
+}
+
+async function boot() {
+  // 先渲染骨架，避免首屏等待数据库造成白屏
+  startRouter(render)
+  registerServiceWorker()
+  try {
+    const seeded = await ensureDemoLibrary()
+    if (seeded && currentPath() === '/shelf') render()
+  } catch (err) {
+    console.error('数据库初始化失败', err)
+  }
+}
+
+boot()

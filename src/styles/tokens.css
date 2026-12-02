@@ -1,0 +1,61 @@
+/* 阅间 · 设计令牌
+   取自设计稿 780×1688（@2x，对应 390×844pt）的实测值。 */
+:root {
+  /* 纸感背景与层次 */
+  --bg: #f6f4ef;
+  --bg-deep: #f1efe9;
+  --surface: #fffefa;
+  --surface-2: #fbfaf5;
+
+  /* 墨色 */
+  --ink: #171715;
+  --ink-2: #3d3d38;
+  --ink-3: #6b6a63;
+  --muted: #8e8c85;
+  --faint: #b3b0a7;
+  --hairline: rgba(23, 23, 21, 0.07);
+
+  /* 低饱和绿 */
+  --green: #3f5f4e;
+  --green-2: #4f7160;
+  --green-3: #688575;
+  --green-ink: #2e4a3b;
+  --green-tint: #e7ebe4;
+  --green-wash: #eef1ec;
+
+  /* 香槟金（设计稿进度条与圆点） */
+  --champagne: #d9cfae;
+  --champagne-2: #e4dcc2;
+
+  /* 尺寸 */
+  --gutter: 20px;
+  --radius-xl: 24px;
+  --radius-lg: 18px;
+  --radius-md: 14px;
+  --radius-sm: 10px;
+  --radius-pill: 999px;
+
+  /* 字号（1px ≈ 1pt @390 视口） */
+  --fs-eyebrow: 11px;
+  --fs-title: 34px;
+  --fs-h2: 17px;
+  --fs-body: 15px;
+  --fs-sub: 13px;
+  --fs-meta: 12px;
+  --fs-tiny: 10px;
+
+  /* 动效 */
+  --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.35, 0.5, 1);
+  --dur: 0.22s;
+
+  /* 安全区 */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --tabbar-h: 64px;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC',
+    'Helvetica Neue', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  --font-serif: 'Songti SC', 'Noto Serif SC', 'Source Han Serif SC', Georgia,
+    'Times New Roman', serif;
+}

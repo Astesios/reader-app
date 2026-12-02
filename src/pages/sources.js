@@ -1,0 +1,361 @@
+import { icon } from '../ui/icons.js'
+import { esc, fmtPercent } from '../ui/dom.js'
+import { toast, openSheet, pickFile } from '../ui/feedback.js'
+import { navigate } from '../app/router.js'
+import { listSources, saveSource, deleteSource, now } from '../storage/repo.js'
+import { parseBookSources, validateSource, findJsRules } from '../sources/schema.js'
+import { SourceEngine } from '../sources/engine.js'
+import { db } from '../storage/db.js'
+
+let selectedSourceId = null
+
+export function renderSourcesShell() {
+  return `
+    <div class="page page-enter" style="padding-bottom:24px">
+      <header class="page-head">
+        <div class="head-copy">
+          <h1>书源</h1>
+          <p class="head-sub">兼容「阅读」书源格式，直连站点</p>
+        </div>
+        <button class="btn-round-add" id="source-add" aria-label="导入书源">${icon('plus')}</button>
+      </header>
+
+      <div class="source-toolbar">
+        <label class="search" style="padding:0 16px">
+          ${icon('search')}
+          <input id="source-filter" placeholder="筛选书源" autocomplete="off" />
+        </label>
+        <button class="icon-btn" id="source-scan" aria-label="扫码导入">${icon('qr')}</button>
+      </div>
+
+      <div id="source-list" style="margin-top:22px"></div>
+      <section id="subscription-section" style="margin-top:26px"></section>
+    </div>
+  `
+}
+
+export async function mountSources(root, params = {}) {
+  await paintSources(root)
+  await paintSubscriptions(root)
+  root.querySelector('#source-add').addEventListener('click', () => openImportSheet(root))
+  root.querySelector('#source-scan').addEventListener('click', () => openScanSheet(root))
+  const filter = root.querySelector('#source-filter')
+  filter.addEventListener('input', () => paintSources(root, filter.value.trim()))
+  if (params.import === 'qrcode') openScanSheet(root)
+}
+
+async function paintSources(root, keyword = '') {
+  const box = root.querySelector('#source-list')
+  const sources = await listSources()
+  const items = sources.filter(
+    (s) =>
+      !keyword ||
+      s.name.toLowerCase().includes(keyword.toLowerCase()) ||
+      String(s.url).toLowerCase().includes(keyword.toLowerCase())
+  )
+  if (!items.length) {
+    box.innerHTML = `<div class="empty">${icon('globe')}<p>${
+      sources.length ? '没有匹配的书源' : '还没有书源。<br />点右上角导入 Legado 书源 JSON。'
+    }</p></div>`
+    return
+  }
+  const groups = new Map()
+  for (const s of items) {
+    const g = s.group || '未分组'
+    if (!groups.has(g)) groups.set(g, [])
+    groups.get(g).push(s)
+  }
+  box.innerHTML = [...groups.entries()]
+    .map(
+      ([group, list]) => `<section class="source-group">
+        <div class="source-group-title">${esc(group)} · ${list.length}</div>
+        ${list
+          .map((s) => {
+            const js = findJsRules(s).length
+            return `<button class="source-item" data-id="${esc(s.id)}" data-enabled="${s.enabled !== false}">
+              <span class="source-glyph">${esc(String(s.name).slice(0, 1))}</span>
+              <span class="source-main">
+                <span class="source-name">${esc(s.name)}</span>
+                <span class="source-url">${esc(hostOf(s.url))}</span>
+              </span>
+              ${js ? `<span class="source-badge warn">${js} 条 JS</span>` : `<span class="source-badge">可用</span>`}
+            </button>`
+          })
+          .join('')}
+      </section>`
+    )
+    .join('')
+
+  box.querySelectorAll('.source-item').forEach((btn) =>
+    btn.addEventListener('click', () => openSourceDetail(btn.dataset.id, root))
+  )
+}
+
+function hostOf(url) {
+  try {
+    return new URL(url).host
+  } catch {
+    return url
+  }
+}
+
+/* ---------------- 导入 ---------------- */
+function openImportSheet(root) {
+  const body = document.createElement('div')
+  body.innerHTML = `
+    <button class="sheet-row" data-act="file">
+      <span class="row-icon">${icon('file')}</span>
+      <span class="row-main"><span class="row-title">导入 JSON 文件</span><span class="row-desc">支持单个书源或书源合集</span></span>
+      <span class="row-end">${icon('chevronRight')}</span>
+    </button>
+    <button class="sheet-row" data-act="paste">
+      <span class="row-icon">${icon('upload')}</span>
+      <span class="row-main"><span class="row-title">粘贴书源内容</span><span class="row-desc">直接粘贴 Legado 书源 JSON</span></span>
+      <span class="row-end">${icon('chevronRight')}</span>
+    </button>
+    <button class="sheet-row" data-act="scan">
+      <span class="row-icon">${icon('qr')}</span>
+      <span class="row-main"><span class="row-title">扫描二维码</span><span class="row-desc">相机或相册图片</span></span>
+      <span class="row-end">${icon('chevronRight')}</span>
+    </button>
+    <button class="sheet-row" data-act="sub">
+      <span class="row-icon">${icon('refresh')}</span>
+      <span class="row-main"><span class="row-title">订阅书源合集</span><span class="row-desc">填写订阅地址，可随时刷新更新</span></span>
+      <span class="row-end">${icon('chevronRight')}</span>
+    </button>
+  `
+  const { close } = openSheet({ title: '导入书源', subtitle: '书源只保存在本机，不会上传', body })
+
+  body.querySelector('[data-act="file"]').addEventListener('click', async () => {
+    close()
+    const files = await pickFile({ accept: '.json,application/json,text/plain' })
+    if (!files.length) return
+    for (const file of files) {
+      try {
+        await importText(await file.text(), root)
+      } catch (err) {
+        toast(`导入失败：${err.message}`)
+      }
+    }
+  })
+  body.querySelector('[data-act="paste"]').addEventListener('click', () => {
+    close()
+    const ta = document.createElement('textarea')
+    ta.placeholder = '粘贴书源 JSON…'
+    ta.style.cssText =
+      'width:100%;height:180px;border-radius:14px;border:1px solid var(--hairline);padding:12px;background:var(--surface);font-size:13px;resize:none'
+    const wrap = document.createElement('div')
+    wrap.innerHTML = `<p style="font-size:12px;color:var(--muted);margin-bottom:10px">支持 Legado 单书源、数组或 {bookSources:[]} 合集</p>`
+    wrap.appendChild(ta)
+    const btn = document.createElement('button')
+    btn.className = 'primary-btn'
+    btn.style.marginTop = '14px'
+    btn.textContent = '导入'
+    wrap.appendChild(btn)
+    const sheet2 = openSheet({ title: '粘贴书源', body: wrap })
+    btn.addEventListener('click', async () => {
+      try {
+        await importText(ta.value, root)
+        sheet2.close()
+      } catch (err) {
+        toast(`导入失败：${err.message}`)
+      }
+    })
+  })
+  body.querySelector('[data-act="scan"]').addEventListener('click', () => {
+    close()
+    openScanSheet(root)
+  })
+  body.querySelector('[data-act="sub"]').addEventListener('click', () => {
+    close()
+    openSubscriptionSheet(root)
+  })
+}
+
+async function importText(text, root) {
+  const sources = parseBookSources(text)
+  let ok = 0
+  for (const source of sources) {
+    const issues = validateSource(source)
+    const blocking = issues.filter((i) => !i.includes('JavaScript'))
+    if (blocking.length && !source.ruleSearch?.bookList) {
+      toast(`「${source.name}」缺少必要规则，已跳过`)
+      continue
+    }
+    await saveSource(source)
+    ok++
+  }
+  await paintSources(root)
+  toast(ok ? `已导入 ${ok} 个书源` : '没有可导入的书源')
+}
+
+/* ---------------- 扫码 ---------------- */
+async function openScanSheet(root) {
+  const body = document.createElement('div')
+  const { close } = openSheet({ title: '扫描书源二维码', body })
+  try {
+    const { scanQrCode } = await import('../ui/scan.js')
+    const text = await scanQrCode({ container: body })
+    if (text) {
+      close()
+      await importText(text, root)
+    }
+  } catch (err) {
+    body.innerHTML = `<p style="font-size:13px;color:var(--muted);line-height:1.7">${esc(err.message)}。<br />可以从「导入 JSON 文件」选择二维码图片。</p>`
+  }
+}
+
+/* ---------------- 书源详情 ---------------- */
+async function openSourceDetail(id, root) {
+  const source = await db.sources.get(id)
+  if (!source) return
+  const issues = validateSource(source)
+  const js = findJsRules(source)
+  const body = document.createElement('div')
+  body.innerHTML = `
+    <div class="source-detail-meta">
+      <p><span>地址</span>${esc(source.url)}</p>
+      <p><span>分组</span>${esc(source.group || '未分组')}</p>
+      <p><span>规则</span>搜索 ${countRules(source.ruleSearch)} · 详情 ${countRules(source.ruleBookInfo)} · 目录 ${countRules(source.ruleToc)} · 正文 ${countRules(source.ruleContent)}</p>
+    </div>
+    ${
+      issues.length
+        ? `<div class="issue-box">${issues.map((i) => `<p>${esc(i)}</p>`).join('')}</div>`
+        : '<p style="font-size:13px;color:var(--green-ink);margin:6px 0 14px">规则结构完整</p>'
+    }
+    <button class="sheet-row" data-act="toggle">
+      <span class="row-main"><span class="row-title">${source.enabled !== false ? '停用书源' : '启用书源'}</span></span>
+      ${icon('refresh')}
+    </button>
+    <button class="sheet-row" data-act="share">
+      <span class="row-main"><span class="row-title">分享书源二维码</span></span>
+      ${icon('qr')}
+    </button>
+    <button class="sheet-row" data-act="delete" style="color:#9a5a4a">
+      <span class="row-main"><span class="row-title">删除书源</span></span>
+      ${icon('trash')}
+    </button>
+  `
+  const { close } = openSheet({ title: source.name, subtitle: source.url, body })
+
+  body.querySelector('[data-act="toggle"]').addEventListener('click', async () => {
+    await db.sources.update(id, { enabled: source.enabled === false, updatedAt: now() })
+    close()
+    await paintSources(root)
+  })
+  body.querySelector('[data-act="share"]').addEventListener('click', async () => {
+    close()
+    await shareSourceQr(source)
+  })
+  body.querySelector('[data-act="delete"]').addEventListener('click', async () => {
+    await deleteSource(id)
+    close()
+    await paintSources(root)
+    toast('书源已删除')
+  })
+}
+
+function countRules(group) {
+  return Object.values(group || {}).filter(Boolean).length
+}
+
+async function shareSourceQr(source) {
+  try {
+    const QRCode = (await import('qrcode')).default
+    const dataUrl = await QRCode.toDataURL(JSON.stringify(source.raw || source), {
+      margin: 1,
+      width: 420,
+      color: { dark: '#2e4a3b', light: '#f6f4ef' }
+    })
+    const body = document.createElement('div')
+    body.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:12px;padding:6px 0 12px">
+      <img src="${dataUrl}" alt="书源二维码" style="width:240px;height:240px;border-radius:16px" />
+      <p style="font-size:12px;color:var(--muted)">用另一台设备扫码，或截图保存</p>
+    </div>`
+    openSheet({ title: '分享书源', subtitle: source.name, body })
+  } catch (err) {
+    toast(`生成二维码失败：${err.message}`)
+  }
+}
+
+
+/* ---------------- 订阅 ---------------- */
+async function paintSubscriptions(root) {
+  const box = root.querySelector('#subscription-section')
+  if (!box) return
+  const { listSubscriptions } = await import('../subscriptions/index.js')
+  const subs = await listSubscriptions()
+  if (!subs.length) {
+    box.innerHTML = ''
+    return
+  }
+  box.innerHTML = `
+    <div class="source-group-title">订阅源 · ${subs.length}</div>
+    ${subs
+      .map(
+        (sub) => `<div class="source-item" data-sub="${esc(sub.id)}" style="cursor:default">
+          <span class="source-glyph">${icon('refresh')}</span>
+          <span class="source-main">
+            <span class="source-name">${esc(sub.name || sub.url)}</span>
+            <span class="source-url">${sub.count || 0} 个书源 · ${sub.status === 'error' ? '上次刷新失败' : '上次刷新 ' + fmtTime(sub.lastFetchedAt)}</span>
+          </span>
+          <button class="source-badge" data-refresh="${esc(sub.id)}" style="border:0">刷新</button>
+        </div>`
+      )
+      .join('')}
+  `
+  const { refreshSubscription } = await import('../subscriptions/index.js')
+  box.querySelectorAll('[data-refresh]').forEach((btn) =>
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation()
+      const sub = subs.find((s) => s.id === btn.dataset.refresh)
+      if (!sub) return
+      btn.textContent = '刷新中'
+      const result = await refreshSubscription(sub)
+      btn.textContent = '刷新'
+      toast(result.ok ? `已更新 ${result.count} 个书源` : `刷新失败：${result.message}`)
+      await paintSources(root)
+      await paintSubscriptions(root)
+    })
+  )
+}
+
+function fmtTime(ts) {
+  if (!ts) return '从未'
+  const d = new Date(ts)
+  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+function openSubscriptionSheet(root) {
+  const wrap = document.createElement('div')
+  wrap.innerHTML = `<p style="font-size:12px;color:var(--muted);margin-bottom:10px">订阅地址需允许跨域访问（如 GitHub raw）。</p>`
+  const input = document.createElement('input')
+  input.placeholder = 'https://raw.githubusercontent.com/.../sources.json'
+  input.style.cssText =
+    'width:100%;height:44px;border-radius:12px;border:1px solid var(--hairline);padding:0 12px;background:var(--surface);font-size:13px'
+  wrap.appendChild(input)
+  const btn = document.createElement('button')
+  btn.className = 'primary-btn'
+  btn.style.marginTop = '14px'
+  btn.textContent = '订阅'
+  wrap.appendChild(btn)
+  const { close } = openSheet({ title: '订阅书源合集', body: wrap })
+  btn.addEventListener('click', async () => {
+    const url = input.value.trim()
+    if (!url) return toast('请填写订阅地址')
+    btn.textContent = '拉取中…'
+    btn.disabled = true
+    try {
+      const { addSubscription } = await import('../subscriptions/index.js')
+      const result = await addSubscription(url)
+      close()
+      toast(`已订阅，导入 ${result.count} 个书源`)
+      await paintSources(root)
+      await paintSubscriptions(root)
+    } catch (err) {
+      btn.textContent = '订阅'
+      btn.disabled = false
+      toast(`订阅失败：${err.message}`)
+    }
+  })
+}

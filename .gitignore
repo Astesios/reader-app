@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.DS_Store
+
+# 本地验证产物
+.shots/
+.chrome-home/
+.chrome-profile/
+.npm-cache/
+
+# 环境与密钥（前端不保存秘密，此处仅作兜底）
+.env
+.env.*
+!.env.example
