@@ -152,9 +152,9 @@ function openImportSheet(root) {
   body.querySelector('[data-act="paste"]').addEventListener('click', () => {
     close()
     const ta = document.createElement('textarea')
+    ta.className = 'field'
     ta.placeholder = '粘贴书源 JSON…'
-    ta.style.cssText =
-      'width:100%;height:180px;border-radius:14px;border:1px solid var(--hairline);padding:12px;background:var(--surface);font-size:13px;resize:none'
+    ta.style.minHeight = '200px'
     const wrap = document.createElement('div')
     wrap.innerHTML = `<p style="font-size:12px;color:var(--muted);margin-bottom:10px">支持 Legado 单书源、数组或 {bookSources:[]} 合集</p>`
     wrap.appendChild(ta)
@@ -241,10 +241,13 @@ async function importText(raw, root) {
 function openLinkSheet(root) {
   const wrap = document.createElement('div')
   wrap.innerHTML = `<p style="font-size:12px;color:var(--muted);margin-bottom:10px;line-height:1.7">粘贴书源 JSON 的地址。目标站点允许跨域时可以直接读取；不允许时请下载 JSON 文件再用「导入 JSON 文件」。</p>`
-  const input = document.createElement('input')
+  const input = document.createElement('textarea')
+  input.className = 'field'
+  input.rows = 2
   input.placeholder = 'https://example.com/source.json'
-  input.style.cssText =
-    'width:100%;height:44px;border-radius:12px;border:1px solid var(--hairline);padding:0 12px;background:var(--surface);font-size:13px'
+  input.setAttribute('autocapitalize', 'off')
+  input.setAttribute('autocorrect', 'off')
+  input.setAttribute('spellcheck', 'false')
   wrap.appendChild(input)
   const btn = document.createElement('button')
   btn.className = 'primary-btn'

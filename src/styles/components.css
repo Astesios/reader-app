@@ -396,3 +396,38 @@
   color: var(--green);
   flex: none;
 }
+
+/* ============ 表单输入框 ============
+   统一 16px：iOS 聚焦时小于 16px 会自动放大页面，视觉上像被截断。
+   两侧 14px 内边距，长文本用 textarea 折行而不是横向裁切。 */
+.field {
+  display: block;
+  width: 100%;
+  padding: 13px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 1.5;
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+  transition:
+    border-color 0.2s cubic-bezier(0.23, 1, 0.32, 1),
+    box-shadow 0.2s cubic-bezier(0.23, 1, 0.32, 1);
+}
+.field::placeholder {
+  color: #b6b2a9;
+}
+.field:focus {
+  border-color: var(--green-3);
+  box-shadow: 0 0 0 3px rgba(63, 95, 78, 0.12);
+}
+textarea.field {
+  min-height: 76px;
+  resize: none;
+  word-break: break-all;
+  overflow-wrap: anywhere;
+}
