@@ -194,14 +194,18 @@ async function importText(raw, root) {
 
   if (/^https?:\/\//i.test(text)) {
     const { fetchText } = await import('../sources/fetcher.js')
+    const target = text
     try {
-      text = await fetchText(text, { timeout: 20000 })
+      text = await fetchText(target, { timeout: 20000 })
     } catch (err) {
       const hint =
         err.kind === 'cors'
-          ? '该书源站点没有允许跨域读取。请用 Safari 打开这个链接，把 JSON 下载到「文件」后，再用「导入 JSON 文件」添加。'
+          ? '该书源站点没有允许跨域读取。请在浏览器打开链接下载 JSON，再用「导入 JSON 文件」添加。'
           : err.message
-      throw new Error(`无法读取该书源链接：${hint}`)
+      const failure = new Error(`无法读取该书源链接：${hint}`)
+      failure.sourceUrl = target
+      failure.kind = err.kind
+      throw failure
     }
   } else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text) && !/^yuedu:\/\//i.test(text)) {
     throw new Error(
@@ -247,17 +251,51 @@ function openLinkSheet(root) {
   btn.style.marginTop = '14px'
   btn.textContent = '导入'
   wrap.appendChild(btn)
+
+  const download = document.createElement('div')
+  download.className = 'scan-download'
+  download.id = 'link-download'
+  download.hidden = true
+  download.style.marginTop = '10px'
+  download.innerHTML = `
+    <a class="scan-action primary" id="link-open" target="_blank" rel="noopener">${icon('download')}<span>浏览器打开下载</span></a>
+    <button class="scan-action" id="link-copy">${icon('share')}<span>复制链接</span></button>
+  `
+  wrap.appendChild(download)
+  const openLink = download.querySelector('#link-open')
+  const copyBtn = download.querySelector('#link-copy')
+  copyBtn.addEventListener('click', async () => {
+    const target = copyBtn.dataset.url
+    if (!target) return
+    try {
+      await navigator.clipboard.writeText(target)
+      copyBtn.querySelector('span').textContent = '已复制'
+      toast('链接已复制')
+      setTimeout(() => (copyBtn.querySelector('span').textContent = '复制链接'), 1600)
+    } catch {
+      toast('复制失败，请长按链接手动复制')
+    }
+  })
+
   const { close } = openSheet({ title: '从链接导入', body: wrap })
   btn.addEventListener('click', async () => {
     const url = input.value.trim()
     if (!url) return toast('请填写链接')
     btn.textContent = '读取中…'
     btn.disabled = true
+    download.hidden = true
     try {
       const result = await importText(url, root)
       if (result.count) close()
     } catch (err) {
-      toast(err.message, 5200)
+      // 弹层内已有下载出口时不再弹长文案，避免遮挡表单
+      if (err.sourceUrl) toast('无法直连该书源，已提供下载入口', 2600)
+      else toast(err.message, 5200)
+      if (err.sourceUrl) {
+        openLink.href = err.sourceUrl
+        copyBtn.dataset.url = err.sourceUrl
+        download.hidden = false
+      }
     } finally {
       btn.textContent = '导入'
       btn.disabled = false
@@ -274,6 +312,14 @@ async function openScanSheet(root) {
       <div class="scan-feedback" data-kind="info" role="status" aria-live="polite">
         <span class="scan-feedback-icon" id="scan-icon">${icon('qr')}</span>
         <span class="scan-feedback-text" id="scan-status">正在启动相机…</span>
+      </div>
+      <div class="scan-download" id="scan-download" hidden>
+        <a class="scan-action primary" id="scan-open" target="_blank" rel="noopener">
+          ${icon('download')}<span>浏览器打开下载</span>
+        </a>
+        <button class="scan-action" id="scan-copy">
+          ${icon('share')}<span>复制链接</span>
+        </button>
       </div>
       <div class="scan-actions">
         <button class="scan-action primary" data-act="image">
@@ -309,12 +355,41 @@ async function openScanSheet(root) {
     }
   }
 
+  const downloadBox = body.querySelector('#scan-download')
+  const openLink = body.querySelector('#scan-open')
+  const copyBtn = body.querySelector('#scan-copy')
+
+  const showDownload = (url) => {
+    openLink.href = url
+    copyBtn.dataset.url = url
+    downloadBox.hidden = false
+  }
+  const hideDownload = () => {
+    downloadBox.hidden = true
+    openLink.removeAttribute('href')
+    copyBtn.dataset.url = ''
+  }
+
+  copyBtn.addEventListener('click', async () => {
+    const url = copyBtn.dataset.url
+    if (!url) return
+    try {
+      await navigator.clipboard.writeText(url)
+      copyBtn.querySelector('span').textContent = '已复制'
+      toast('链接已复制')
+      setTimeout(() => (copyBtn.querySelector('span').textContent = '复制链接'), 1600)
+    } catch {
+      toast('复制失败，请长按链接手动复制')
+    }
+  })
+
   const handleText = async (text) => {
     setState('importing', {
       text: `已识别：${text.slice(0, 56)}${text.length > 56 ? '…' : ''}`,
       kind: 'info',
       iconName: 'layers'
     })
+    hideDownload()
     try {
       const result = await importText(text, root)
       setState('ok', { text: `已导入 ${result.count} 个书源`, kind: 'ok', iconName: 'check', pulse: true })
@@ -322,11 +397,13 @@ async function openScanSheet(root) {
       return true
     } catch (err) {
       setState('error', { text: err.message, kind: 'error', iconName: 'info', pulse: true })
+      if (err.sourceUrl) showDownload(err.sourceUrl)
       return false
     }
   }
 
   body.querySelector('[data-act="image"]').addEventListener('click', async () => {
+    hideDownload()
     const files = await pickFile({ accept: 'image/*' })
     if (!files.length) return
     try {

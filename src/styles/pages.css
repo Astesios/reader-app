@@ -1224,6 +1224,16 @@
   display: flex;
   gap: 10px;
 }
+.scan-download {
+  display: flex;
+  gap: 10px;
+}
+.scan-download[hidden] {
+  display: none;
+}
+.scan-download .scan-action {
+  text-decoration: none;
+}
 .scan-action {
   flex: 1;
   height: 46px;
