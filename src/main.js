@@ -23,6 +23,7 @@ import { esc } from './ui/dom.js'
 
 const app = document.getElementById('app')
 let disposeReader = null
+let renderSeq = 0
 
 const PAGES = {
   '/sources': [renderSourcesShell, mountSources],
@@ -32,6 +33,8 @@ const PAGES = {
 const TAB_PATHS = ['/shelf', '/sources', '/history', '/me']
 
 async function render() {
+  // 快速连点 Tab 时，只有最后一次渲染生效，避免叠加入场延迟
+  const seq = ++renderSeq
   const { path, params } = parseHash()
 
   // 阅读器全屏，不显示 TabBar
@@ -46,6 +49,14 @@ async function render() {
 
   await disposeReader?.()
   disposeReader = null
+
+  // 旧页面先淡出，避免内容瞬间被替换
+  const oldView = app.querySelector('#view')
+  if (oldView) {
+    oldView.classList.add('is-leaving')
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    if (seq !== renderSeq) return
+  }
 
   app.innerHTML = `
     <div class="view scroll" id="view"></div>

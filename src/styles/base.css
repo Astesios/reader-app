@@ -105,6 +105,16 @@ img {
   animation: page-in 0.28s var(--ease-out) both;
 }
 
+/* 页面离场：先淡出 + 微上移，再由 .page-enter 淡入，避免内容瞬间被替换 */
+.view.is-leaving {
+  opacity: 0;
+  transform: translateY(-4px);
+  transition:
+    opacity 0.12s cubic-bezier(0.23, 1, 0.32, 1),
+    transform 0.12s cubic-bezier(0.23, 1, 0.32, 1);
+  pointer-events: none;
+}
+
 @keyframes page-in {
   from {
     opacity: 0;

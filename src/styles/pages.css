@@ -735,6 +735,8 @@
 
 /* ================= 搜索 ================= */
 .search-page {
+  /* 与其它 Tab 页一致：左右 20px，底部避开 TabBar */
+  padding: 0 var(--gutter);
   padding-bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 26px);
 }
 .search-top {
@@ -1275,4 +1277,65 @@
   .scan-panel[data-state='importing'] .scanner-sweep {
     opacity: 0.25;
   }
+}
+
+
+/* ================= 组件转场 ================= */
+@keyframes item-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.source-item,
+.result-row,
+.history-row {
+  animation: item-in 0.28s cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+.source-item:nth-child(1),
+.result-row:nth-child(1),
+.history-row:nth-child(1) {
+  animation-delay: 0ms;
+}
+.source-item:nth-child(2),
+.result-row:nth-child(2),
+.history-row:nth-child(2) {
+  animation-delay: 24ms;
+}
+.source-item:nth-child(3),
+.result-row:nth-child(3),
+.history-row:nth-child(3) {
+  animation-delay: 48ms;
+}
+.source-item:nth-child(4),
+.result-row:nth-child(4),
+.history-row:nth-child(4) {
+  animation-delay: 72ms;
+}
+.source-item:nth-child(5),
+.result-row:nth-child(5),
+.history-row:nth-child(5) {
+  animation-delay: 96ms;
+}
+.source-item:nth-child(6),
+.result-row:nth-child(6),
+.history-row:nth-child(6) {
+  animation-delay: 120ms;
+}
+.source-item:nth-child(n + 7),
+.result-row:nth-child(n + 7),
+.history-row:nth-child(n + 7) {
+  animation-delay: 140ms;
+}
+
+/* Tab 选中图标轻微放大，颜色已有过渡 */
+.tab svg {
+  transition: transform 0.2s cubic-bezier(0.34, 1.35, 0.5, 1);
+}
+.tab[aria-selected='true'] svg {
+  transform: scale(1.06);
 }
