@@ -9,6 +9,7 @@
  */
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { gzipSync } from 'node:zlib'
 
 const ROOT = process.cwd()
 const OUT_DIR = path.join(ROOT, 'public', 'sources')
@@ -81,10 +82,22 @@ async function main() {
       const payload = JSON.parse(text)
       const clean = sanitizePayload(payload)
       const file = slug(name, i)
-      await fs.writeFile(path.join(OUT_DIR, file), JSON.stringify(clean, null, 2))
+      const serialized = JSON.stringify(clean)
+      // 只保留 gzip 版本：8.4MB → 约 1MB，App 用 DecompressionStream 解压
+      const gzFile = `${file.replace(/\.json$/, '')}.json.gz`
+      const gz = gzipSync(Buffer.from(serialized, 'utf8'), { level: 9 })
+      await fs.writeFile(path.join(OUT_DIR, gzFile), gz)
       const count = Array.isArray(clean) ? clean.length : clean.bookSources?.length || 1
-      index.push({ name, file, count, source: item.url, note: item.note || '' })
-      console.log(`[sources] ${name} → ${file}（${count} 本）`)
+      index.push({
+        name,
+        file: gzFile,
+        count,
+        bytes: Buffer.byteLength(serialized),
+        gzipBytes: gz.length,
+        source: item.url,
+        note: item.note || ''
+      })
+      console.log(`[sources] ${name} → ${gzFile}（${count} 本，${(gz.length/1024/1024).toFixed(1)}MB gzip）`)
     } catch (err) {
       console.warn(`[sources] 跳过 ${name}: ${err.message}`)
     }

@@ -1,6 +1,7 @@
 import { db } from '../storage/db.js'
 import { getSettings, setSettings } from '../storage/repo.js'
 import { parseBookSources } from './schema.js'
+import { fetchSourcePayload } from './payload.js'
 
 /**
  * 首次启动时从「内置源库」自动导入默认书源。
@@ -14,23 +15,13 @@ export async function seedDefaultSources() {
 
   const base = import.meta.env.BASE_URL || '/'
   try {
-    const indexRes = await fetch(`${base}sources/index.json`, {
-      cache: 'no-store',
-      signal: AbortSignal.timeout(20000)
-    })
-    if (!indexRes.ok) return { seeded: 0, skipped: true }
-    const index = await indexRes.json()
+    const index = JSON.parse(await fetchSourcePayload(`${base}sources/index.json`, { timeout: 20000 }))
     const item = index.sources?.[0]
     if (!item?.file) return { seeded: 0, skipped: true }
 
-    // 合集可能有数 MB，给足时间但避免无限等待
-    const fileRes = await fetch(`${base}sources/${item.file}`, {
-      cache: 'no-store',
-      signal: AbortSignal.timeout(120000)
-    })
-    if (!fileRes.ok) return { seeded: 0, skipped: true }
-
-    const list = parseBookSources(await fileRes.text())
+    // 合集已 gzip（约 1MB），给足时间但避免无限等待
+    const raw = await fetchSourcePayload(`${base}sources/${item.file}`, { timeout: 120000 })
+    const list = parseBookSources(raw)
     if (!list.length) return { seeded: 0, skipped: true }
 
     const stamp = Date.now()

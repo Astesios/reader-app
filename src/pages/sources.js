@@ -55,8 +55,9 @@ async function paintSources(root, keyword = '') {
   )
   if (!items.length) {
     box.innerHTML = `<div class="empty">${icon('globe')}<p>${
-      sources.length ? '没有匹配的书源' : '还没有书源。<br />点右上角导入 Legado 书源 JSON。'
-    }</p></div>`
+      sources.length ? '没有匹配的书源' : '还没有书源。<br />点右上角导入，或先导入内置源库。'
+    }</p>${sources.length ? '' : `<button class="pill" id="empty-builtin" style="margin-top:14px">导入内置源库</button>`}</div>`
+    box.querySelector('#empty-builtin')?.addEventListener('click', () => openBuiltinSheet(root))
     return
   }
   const groups = new Map()
@@ -621,9 +622,8 @@ async function openBuiltinSheet(root) {
   const base = import.meta.env.BASE_URL || '/'
   let index
   try {
-    const res = await fetch(`${base}sources/index.json`, { cache: 'no-store', signal: AbortSignal.timeout(15000) })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    index = await res.json()
+    const { fetchSourcePayload } = await import('../sources/payload.js')
+    index = JSON.parse(await fetchSourcePayload(`${base}sources/index.json`, { timeout: 15000 }))
   } catch {
     toast('还没有内置源库：在 scripts/sources.json 配置后由 CI 生成')
     return
@@ -653,12 +653,9 @@ async function openBuiltinSheet(root) {
       const item = items[Number(btn.dataset.builtin)]
       if (!item) return
       try {
-        const res = await fetch(`${base}sources/${item.file}`, {
-          cache: 'no-store',
-          signal: AbortSignal.timeout(180000)
-        })
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        await importText(await res.text(), root)
+        const { fetchSourcePayload } = await import('../sources/payload.js')
+        const raw = await fetchSourcePayload(`${base}sources/${item.file}`, { timeout: 180000 })
+        await importText(raw, root)
         close()
       } catch (err) {
         toast(`导入失败：${err.message}`)

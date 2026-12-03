@@ -75,8 +75,8 @@ export function normalizeSource(raw, index = 0) {
     variable: raw.variable || '',
     weight: Number(raw.weight || 0),
     lastUpdate: raw.lastUpdate || Date.now(),
-    ...rules,
-    raw: raw
+    ...rules
+    // 不再保存整份 raw：内置源库/IndexedDB 体积减半，分享二维码改用规范化对象
   }
 }
 
