@@ -103,7 +103,10 @@ async function boot() {
         if (currentPath() === '/sources') render()
       }
     })
-    .catch((err) => console.warn('默认书源导入失败', err))
+    .catch((err) => {
+      console.warn('默认书源导入失败', err)
+      toast('默认书源下载失败，可在「书源 → + → 内置源库」手动重试', 3600)
+    })
 }
 
 boot()

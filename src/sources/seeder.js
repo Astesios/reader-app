@@ -14,13 +14,20 @@ export async function seedDefaultSources() {
 
   const base = import.meta.env.BASE_URL || '/'
   try {
-    const indexRes = await fetch(`${base}sources/index.json`, { cache: 'no-store' })
+    const indexRes = await fetch(`${base}sources/index.json`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(20000)
+    })
     if (!indexRes.ok) return { seeded: 0, skipped: true }
     const index = await indexRes.json()
     const item = index.sources?.[0]
     if (!item?.file) return { seeded: 0, skipped: true }
 
-    const fileRes = await fetch(`${base}sources/${item.file}`, { cache: 'no-store' })
+    // 合集可能有数 MB，给足时间但避免无限等待
+    const fileRes = await fetch(`${base}sources/${item.file}`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(120000)
+    })
     if (!fileRes.ok) return { seeded: 0, skipped: true }
 
     const list = parseBookSources(await fileRes.text())

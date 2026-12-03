@@ -621,7 +621,7 @@ async function openBuiltinSheet(root) {
   const base = import.meta.env.BASE_URL || '/'
   let index
   try {
-    const res = await fetch(`${base}sources/index.json`, { cache: 'no-store' })
+    const res = await fetch(`${base}sources/index.json`, { cache: 'no-store', signal: AbortSignal.timeout(15000) })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     index = await res.json()
   } catch {
@@ -653,7 +653,10 @@ async function openBuiltinSheet(root) {
       const item = items[Number(btn.dataset.builtin)]
       if (!item) return
       try {
-        const res = await fetch(`${base}sources/${item.file}`, { cache: 'no-store' })
+        const res = await fetch(`${base}sources/${item.file}`, {
+          cache: 'no-store',
+          signal: AbortSignal.timeout(180000)
+        })
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         await importText(await res.text(), root)
         close()
