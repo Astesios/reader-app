@@ -161,5 +161,5 @@ export async function clearAllData({ keepSettings = true } = {}) {
   })
   if (!keepSettings) await setSettings(await getSettings())
   // 允许下次启动重新导入默认书源
-  await setSettings({ seededSources: false })
+  await setSettings({ seededSources: false, seededChunks: 0 })
 }

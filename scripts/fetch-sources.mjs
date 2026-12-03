@@ -82,22 +82,51 @@ async function main() {
       const payload = JSON.parse(text)
       const clean = sanitizePayload(payload)
       const file = slug(name, i)
-      const serialized = JSON.stringify(clean)
-      // 只保留 gzip 版本：8.4MB → 约 1MB，App 用 DecompressionStream 解压
-      const gzFile = `${file.replace(/\.json$/, '')}.json.gz`
-      const gz = gzipSync(Buffer.from(serialized, 'utf8'), { level: 9 })
-      await fs.writeFile(path.join(OUT_DIR, gzFile), gz)
-      const count = Array.isArray(clean) ? clean.length : clean.bookSources?.length || 1
+      const base = file.replace(/\.json$/, '')
+      const all = Array.isArray(clean) ? clean : clean.bookSources || [clean]
+      // 跳过超大单源（如 1.8MB 的「起点小说」）：弱网下单个包就超时，且多为 JS 重型源
+      const MAX_SOURCE_BYTES = 500 * 1024
+      const list = all.filter((source) => JSON.stringify(source).length <= MAX_SOURCE_BYTES)
+      const skipped = all.length - list.length
+      const count = list.length
+      // 按原始字节切包（每包 ≤ 400KB，gzip 后约 100–150KB）：
+      // 弱网下每包十来秒可下完，且按包断点续传
+      const CHUNK_BYTES = 400 * 1024
+      const groups = []
+      let current = []
+      let currentBytes = 0
+      for (const source of list) {
+        const size = JSON.stringify(source).length + 1
+        if (current.length && currentBytes + size > CHUNK_BYTES) {
+          groups.push(current)
+          current = []
+          currentBytes = 0
+        }
+        current.push(source)
+        currentBytes += size
+      }
+      if (current.length) groups.push(current)
+
+      const chunks = []
+      for (const group of groups) {
+        const serialized = JSON.stringify(group)
+        const chunkFile = `${base}-part-${chunks.length}.json.gz`
+        const gz = gzipSync(Buffer.from(serialized, 'utf8'), { level: 9 })
+        await fs.writeFile(path.join(OUT_DIR, chunkFile), gz)
+        chunks.push({ file: chunkFile, count: group.length, gzipBytes: gz.length })
+      }
+      const totalGzip = chunks.reduce((n, c) => n + c.gzipBytes, 0)
       index.push({
         name,
-        file: gzFile,
         count,
-        bytes: Buffer.byteLength(serialized),
-        gzipBytes: gz.length,
+        chunks,
         source: item.url,
         note: item.note || ''
       })
-      console.log(`[sources] ${name} → ${gzFile}（${count} 本，${(gz.length/1024/1024).toFixed(1)}MB gzip）`)
+      console.log(
+        `[sources] ${name} → ${chunks.length} 包 / ${count} 本（共 ${(totalGzip / 1024 / 1024).toFixed(2)}MB gzip）` +
+          (skipped ? `，跳过 ${skipped} 个超大源` : '')
+      )
     } catch (err) {
       console.warn(`[sources] 跳过 ${name}: ${err.message}`)
     }

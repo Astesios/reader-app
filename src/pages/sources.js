@@ -2,7 +2,7 @@ import { icon } from '../ui/icons.js'
 import { esc, fmtPercent } from '../ui/dom.js'
 import { toast, openSheet, pickFile } from '../ui/feedback.js'
 import { navigate } from '../app/router.js'
-import { listSources, saveSource, deleteSource, now } from '../storage/repo.js'
+import { listSources, saveSource, deleteSource, now, setSettings } from '../storage/repo.js'
 import { parseBookSources, validateSource, findJsRules } from '../sources/schema.js'
 import { SourceEngine } from '../sources/engine.js'
 import { db } from '../storage/db.js'
@@ -652,13 +652,24 @@ async function openBuiltinSheet(root) {
     btn.addEventListener('click', async () => {
       const item = items[Number(btn.dataset.builtin)]
       if (!item) return
+      const end = btn.querySelector('.row-end')
+      btn.disabled = true
+      if (end) end.textContent = '导入中…'
       try {
-        const { fetchSourcePayload } = await import('../sources/payload.js')
-        const raw = await fetchSourcePayload(`${base}sources/${item.file}`, { timeout: 180000 })
-        await importText(raw, root)
+        const { importBuiltinSource, persistSources } = await import('../sources/seeder.js')
+        const list = await importBuiltinSource(base, item, ({ done, total, count }) => {
+          if (end) end.textContent = `${done}/${total}（${count}）`
+        })
+        await persistSources(list)
+        await setSettings({ seededSources: true, seededChunks: 0 })
         close()
+        await paintSources(root)
+        toast(`已导入 ${list.length} 个书源`)
       } catch (err) {
+        if (end) end.textContent = '失败'
         toast(`导入失败：${err.message}`)
+      } finally {
+        btn.disabled = false
       }
     })
   )
