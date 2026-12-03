@@ -3,6 +3,9 @@ name: Deploy Reader PWA
 on:
   push:
     branches: [main]
+  # 每周一 03:00 UTC 刷新固定书源并重新部署
+  schedule:
+    - cron: '0 3 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -26,6 +29,8 @@ jobs:
           cache: npm
 
       - run: npm ci
+      # 抓取 scripts/sources.json 里配置的固定书源到 public/sources/（失败不阻塞）
+      - run: node scripts/fetch-sources.mjs || true
       - run: npm test
       # GitHub Pages 项目站点挂在 /<repo>/ 下；用仓库名推导 Vite base
       - run: npm run build

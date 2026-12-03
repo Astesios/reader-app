@@ -1,6 +1,6 @@
 import { db } from '../storage/db.js'
 import { parseBookSources, hashId } from '../sources/schema.js'
-import { fetchText } from '../sources/fetcher.js'
+import { fetchSourceText } from '../sources/proxyFetch.js'
 import { saveSource, now } from '../storage/repo.js'
 
 /**
@@ -8,7 +8,7 @@ import { saveSource, now } from '../storage/repo.js'
  * 纯前端直连，因此订阅地址必须允许跨域（例如 GitHub raw）。
  */
 export async function addSubscription(url, name = '') {
-  const text = await fetchText(url, { timeout: 20000 })
+  const text = await fetchSourceText(url)
   const sources = parseBookSources(text)
   if (!sources.length) throw new Error('订阅内容里没有书源')
   const id = hashId(`sub:${url}`)

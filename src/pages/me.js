@@ -69,6 +69,11 @@ export async function mountMe(root) {
       <span class="list-main"><span class="list-title">书源管理</span><span class="list-desc">导入、启用与分享书源</span></span>
       <span class="list-end">${icon('chevronRight')}</span>
     </button>
+    <button class="list-row" data-act="proxy">
+      ${icon('cloud')}
+      <span class="list-main"><span class="list-title">下载代理</span><span class="list-desc">${settings.proxyUrl ? `已配置 · ${hostOf(settings.proxyUrl)}` : '未配置，链接导入直连书源'}</span></span>
+      <span class="list-end">${icon('chevronRight')}</span>
+    </button>
   `
 
   root.querySelector('#data-list').innerHTML = `
@@ -110,6 +115,7 @@ export async function mountMe(root) {
 
   root.querySelector('[data-act="pref"]').addEventListener('click', () => openPreferenceSheet(root))
   root.querySelector('[data-act="sources"]').addEventListener('click', () => navigate('/sources'))
+  root.querySelector('[data-act="proxy"]').addEventListener('click', () => openProxySheet(root))
   root.querySelector('[data-act="export"]').addEventListener('click', () => openExportSheet(root))
   root.querySelector('[data-act="restore"]').addEventListener('click', () => restoreFlow(root))
   root.querySelector('[data-act="clear"]').addEventListener('click', () => clearFlow(root))
@@ -256,4 +262,48 @@ async function clearFlow(root) {
   await clearAllData({ keepSettings: true })
   toast('已清空本机数据')
   await mountMe(root)
+}
+
+
+function hostOf(url) {
+  try {
+    return new URL(url).host
+  } catch {
+    return url
+  }
+}
+
+function openProxySheet(root) {
+  const wrap = document.createElement('div')
+  wrap.innerHTML = `
+    <p class="proxy-intro">只用于下载书源 JSON，不代理书源的搜索与正文请求，因此授权 Token 不会经过代理。地址与口令只保存在本机。</p>
+    <label class="proxy-label">代理地址</label>
+    <input class="field" id="proxy-url" placeholder="https://your-worker.workers.dev" autocapitalize="off" autocorrect="off" spellcheck="false" />
+    <label class="proxy-label">访问口令</label>
+    <input class="field" id="proxy-key" type="password" placeholder="Worker 的 ACCESS_KEY" autocomplete="off" />
+    <div class="proxy-actions">
+      <button class="primary-btn" id="proxy-save">保存</button>
+      <button class="scan-action" id="proxy-clear" style="flex:0 0 auto;padding:0 18px">清除</button>
+    </div>
+  `
+  const { close } = openSheet({ title: '下载代理', body: wrap })
+  getSettings().then((s) => {
+    wrap.querySelector('#proxy-url').value = s.proxyUrl || ''
+    wrap.querySelector('#proxy-key').value = s.proxyKey || ''
+  })
+  wrap.querySelector('#proxy-save').addEventListener('click', async () => {
+    const proxyUrl = wrap.querySelector('#proxy-url').value.trim()
+    const proxyKey = wrap.querySelector('#proxy-key').value.trim()
+    if (proxyUrl && !/^https:\/\//i.test(proxyUrl)) return toast('代理地址需以 https:// 开头')
+    await setSettings({ proxyUrl, proxyKey })
+    close()
+    toast(proxyUrl ? '已保存下载代理' : '已关闭下载代理')
+    await mountMe(root)
+  })
+  wrap.querySelector('#proxy-clear').addEventListener('click', async () => {
+    await setSettings({ proxyUrl: '', proxyKey: '' })
+    close()
+    toast('已清除下载代理')
+    await mountMe(root)
+  })
 }

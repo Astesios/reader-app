@@ -1,0 +1,4 @@
+{
+  "_note": "CI 会按此列表抓取书源 JSON 到 public/sources/ 并通过 Pages 同源分发。这里写的源会公开，请勿放含授权 Token 的源。",
+  "sources": []
+}

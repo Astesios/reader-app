@@ -431,3 +431,28 @@ textarea.field {
   word-break: break-all;
   overflow-wrap: anywhere;
 }
+
+/* ============ 下载代理设置 ============ */
+.proxy-intro {
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.proxy-label {
+  display: block;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 14px 0 6px;
+}
+.proxy-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 18px;
+}
+.proxy-actions .primary-btn {
+  margin-top: 0;
+}

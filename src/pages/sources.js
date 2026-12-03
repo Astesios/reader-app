@@ -129,6 +129,11 @@ function openImportSheet(root) {
       <span class="row-main"><span class="row-title">从链接导入</span><span class="row-desc">粘贴 JSON 地址，站点允许跨域时可直接读取</span></span>
       <span class="row-end">${icon('chevronRight')}</span>
     </button>
+    <button class="sheet-row" data-act="builtin">
+      <span class="row-icon">${icon('download')}</span>
+      <span class="row-main"><span class="row-title">内置源库</span><span class="row-desc">随站点分发的固定书源，无需联网直连</span></span>
+      <span class="row-end">${icon('chevronRight')}</span>
+    </button>
     <button class="sheet-row" data-act="sub">
       <span class="row-icon">${icon('refresh')}</span>
       <span class="row-main"><span class="row-title">订阅书源合集</span><span class="row-desc">填写订阅地址，可随时刷新更新</span></span>
@@ -181,6 +186,10 @@ function openImportSheet(root) {
     close()
     openLinkSheet(root)
   })
+  body.querySelector('[data-act="builtin"]').addEventListener('click', () => {
+    close()
+    openBuiltinSheet(root)
+  })
   body.querySelector('[data-act="sub"]').addEventListener('click', () => {
     close()
     openSubscriptionSheet(root)
@@ -193,20 +202,8 @@ async function importText(raw, root) {
   if (!text) throw new Error('内容为空')
 
   if (/^https?:\/\//i.test(text)) {
-    const { fetchText } = await import('../sources/fetcher.js')
-    const target = text
-    try {
-      text = await fetchText(target, { timeout: 20000 })
-    } catch (err) {
-      const hint =
-        err.kind === 'cors'
-          ? '该书源站点没有允许跨域读取。请在浏览器打开链接下载 JSON，再用「导入 JSON 文件」添加。'
-          : err.message
-      const failure = new Error(`无法读取该书源链接：${hint}`)
-      failure.sourceUrl = target
-      failure.kind = err.kind
-      throw failure
-    }
+    const { fetchSourceText } = await import('../sources/proxyFetch.js')
+    text = await fetchSourceText(text)
   } else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text) && !/^yuedu:\/\//i.test(text)) {
     throw new Error(
       `二维码里是「${text.slice(0, 48)}」形式的链接，不是书源 JSON。请在浏览器打开该链接，下载 JSON 后用「导入 JSON 文件」添加。`
@@ -431,6 +428,10 @@ async function openScanSheet(root) {
     close()
     openLinkSheet(root)
   })
+  body.querySelector('[data-act="builtin"]').addEventListener('click', () => {
+    close()
+    openBuiltinSheet(root)
+  })
 
   try {
     const { scanQrCode } = await import('../ui/scan.js')
@@ -612,4 +613,53 @@ function openSubscriptionSheet(root) {
       toast(`订阅失败：${err.message}`)
     }
   })
+}
+
+
+/* ---------------- 内置源库（构建期抓取，同源分发） ---------------- */
+async function openBuiltinSheet(root) {
+  const base = import.meta.env.BASE_URL || '/'
+  let index
+  try {
+    const res = await fetch(`${base}sources/index.json`, { cache: 'no-store' })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    index = await res.json()
+  } catch {
+    toast('还没有内置源库：在 scripts/sources.json 配置后由 CI 生成')
+    return
+  }
+  const items = index.sources || []
+  if (!items.length) {
+    toast('内置源库为空，先在 scripts/sources.json 添加书源')
+    return
+  }
+  const body = document.createElement('div')
+  body.innerHTML = items
+    .map(
+      (item, i) => `<button class="sheet-row" data-builtin="${i}">
+        <span class="row-icon">${icon('globe')}</span>
+        <span class="row-main">
+          <span class="row-title">${esc(item.name)}</span>
+          <span class="row-desc">${item.count || 0} 个书源${item.note ? ' · ' + esc(item.note) : ''}</span>
+        </span>
+        <span class="row-end">${icon('download')}</span>
+      </button>`
+    )
+    .join('')
+  const subtitle = index.generatedAt ? `更新于 ${fmtTime(Date.parse(index.generatedAt))}` : ''
+  const { close } = openSheet({ title: '内置源库', subtitle, body })
+  body.querySelectorAll('[data-builtin]').forEach((btn) =>
+    btn.addEventListener('click', async () => {
+      const item = items[Number(btn.dataset.builtin)]
+      if (!item) return
+      try {
+        const res = await fetch(`${base}sources/${item.file}`, { cache: 'no-store' })
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        await importText(await res.text(), root)
+        close()
+      } catch (err) {
+        toast(`导入失败：${err.message}`)
+      }
+    })
+  )
 }
