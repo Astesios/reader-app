@@ -16,7 +16,7 @@ export async function renderDetail(view, { id }) {
   const pct = progress?.percent ?? book.progress ?? 0
 
   view.innerHTML = `
-    <div class="detail-page page-enter" style="padding-bottom:40px">
+    <div class="detail-page page-enter with-tabbar">
       <header class="detail-top">
         <button class="icon-btn ghost" id="detail-back" aria-label="返回">${icon('arrowLeft')}</button>
         <span class="detail-top-title">书籍详情</span>

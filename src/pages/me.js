@@ -8,7 +8,7 @@ import { db } from '../storage/db.js'
 
 export function renderMeShell() {
   return `
-    <div class="page page-enter me-page">
+    <div class="page page-enter with-tabbar">
       <header class="page-head">
         <div class="head-copy">
           <h1>我的</h1>

@@ -11,7 +11,7 @@ let selectedSourceId = null
 
 export function renderSourcesShell() {
   return `
-    <div class="page page-enter" style="padding-bottom:24px">
+    <div class="page page-enter with-tabbar">
       <header class="page-head">
         <div class="head-copy">
           <h1>书源</h1>

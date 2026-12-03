@@ -537,7 +537,7 @@
   color: #7c8a7e;
 }
 /* 底部留出 TabBar 高度 + 安全区 + 间距，保证最后一项可完整滚出 */
-.page.me-page {
+.with-tabbar {
   padding-bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 26px);
 }
 .me-section {
@@ -735,7 +735,7 @@
 
 /* ================= 搜索 ================= */
 .search-page {
-  padding-bottom: 40px;
+  padding-bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 26px);
 }
 .search-top {
   display: flex;

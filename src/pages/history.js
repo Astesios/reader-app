@@ -6,7 +6,7 @@ import { totalReadingMs } from '../storage/repo.js'
 
 export function renderHistoryShell() {
   return `
-    <div class="page page-enter" style="padding-bottom:24px">
+    <div class="page page-enter with-tabbar">
       <header class="page-head">
         <div class="head-copy">
           <h1>阅读</h1>
