@@ -22,6 +22,8 @@ export const DEFAULT_SETTINGS = {
   proxyKey: '',
   // 是否已导入过默认书源（清空数据时重置）
   seededSources: false,
+  // 是否已清理历史版本的示例书
+  demoPurged: false,
   updatedAt: 0
 }
 

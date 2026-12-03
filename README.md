@@ -39,7 +39,7 @@ src/
 ├── subscriptions/ 订阅书源合集
 ├── storage/       IndexedDB、仓储、备份恢复
 ├── offline/       Service Worker 注册与离线状态
-├── data/          示例书目
+├── data/          历史示例数据清理
 └── styles/        设计令牌、组件、页面、阅读器样式
 docs/              书源规则、排版引擎、数据模型、验收清单
 tests/             Vitest 单元测试

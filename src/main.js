@@ -5,7 +5,7 @@ import './styles/pages.css'
 import './styles/reader.css'
 
 import { db } from './storage/db.js'
-import { ensureDemoLibrary } from './data/demo.js'
+import { purgeDemoData } from './data/purgeDemo.js'
 import { parseHash, startRouter, navigate, currentPath } from './app/router.js'
 import { renderTabbar, bindTabbar } from './ui/tabbar.js'
 import { renderShelf, mountShelf } from './pages/shelf.js'
@@ -85,12 +85,15 @@ async function boot() {
   // 先渲染骨架，避免首屏等待数据库造成白屏
   startRouter(render)
   registerServiceWorker()
-  try {
-    const seeded = await ensureDemoLibrary()
-    if (seeded && currentPath() === '/shelf') render()
-  } catch (err) {
-    console.error('数据库初始化失败', err)
-  }
+  // 清掉历史版本预置的示例书，书架只保留真实数据
+  purgeDemoData()
+    .then((removed) => {
+      if (removed) {
+        toast(`已清理 ${removed} 本示例书`)
+        if (currentPath() === '/shelf') render()
+      }
+    })
+    .catch((err) => console.warn('清理示例数据失败', err))
 
   // 首次启动导入默认书源（后台执行，不阻塞首屏）
   seedDefaultSources()
