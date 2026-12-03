@@ -1,4 +1,10 @@
 {
   "_note": "CI 会按此列表抓取书源 JSON 到 public/sources/ 并通过 Pages 同源分发。这里写的源会公开，请勿放含授权 Token 的源。",
-  "sources": []
+  "sources": [
+    {
+      "name": "yckceo 全量合集",
+      "url": "https://www.yckceo.com/yuedu/shuyuans/json/id/1355.json",
+      "note": "822 个书源，约一半依赖 JS"
+    }
+  ]
 }

@@ -51,6 +51,8 @@ export default defineConfig({
       },
       injectManifest: {
         globPatterns: ['**/*.{js,css,html,svg,png,webp,woff2,json}'],
+        // 书源库按需拉取，不进入应用外壳预缓存（避免首屏被大 JSON 拖慢）
+        globIgnores: ['**/sources/**'],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024
       },
       devOptions: { enabled: false }

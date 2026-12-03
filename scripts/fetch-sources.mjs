@@ -17,11 +17,12 @@ const CONFIG = path.join(ROOT, 'scripts', 'sources.json')
 const SENSITIVE_HEADERS = ['x-my-src', 'authorization', 'cookie', 'referer', 'x-api-key']
 
 function slug(name, index) {
+  // 文件名只用 ascii，中文名保存在 index.json 里，避免 URL 编码问题
   const base = String(name || 'source')
     .toLowerCase()
-    .replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '-')
+    .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, 40)
+    .slice(0, 32)
   return `${base || 'source'}-${index}.json`
 }
 

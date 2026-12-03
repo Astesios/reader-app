@@ -16,6 +16,8 @@ import { renderSearch } from './pages/search.js'
 import { renderDetail } from './pages/detail.js'
 import { mountReader } from './pages/reader.js'
 import { registerServiceWorker } from './offline/register.js'
+import { seedDefaultSources } from './sources/seeder.js'
+import { toast } from './ui/feedback.js'
 import { icon } from './ui/icons.js'
 import { esc } from './ui/dom.js'
 
@@ -89,6 +91,16 @@ async function boot() {
   } catch (err) {
     console.error('数据库初始化失败', err)
   }
+
+  // 首次启动导入默认书源（后台执行，不阻塞首屏）
+  seedDefaultSources()
+    .then((result) => {
+      if (result.seeded) {
+        toast(`已导入 ${result.seeded} 个默认书源`)
+        if (currentPath() === '/sources') render()
+      }
+    })
+    .catch((err) => console.warn('默认书源导入失败', err))
 }
 
 boot()

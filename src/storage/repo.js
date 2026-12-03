@@ -20,6 +20,8 @@ export const DEFAULT_SETTINGS = {
   // 可选：书源 JSON 下载代理（仅下载 JSON，不代理书源运行时请求）
   proxyUrl: '',
   proxyKey: '',
+  // 是否已导入过默认书源（清空数据时重置）
+  seededSources: false,
   updatedAt: 0
 }
 

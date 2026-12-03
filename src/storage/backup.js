@@ -160,4 +160,6 @@ export async function clearAllData({ keepSettings = true } = {}) {
     for (const table of tables) await db.table(table).clear()
   })
   if (!keepSettings) await setSettings(await getSettings())
+  // 允许下次启动重新导入默认书源
+  await setSettings({ seededSources: false })
 }
