@@ -69,6 +69,9 @@ export function parseRule(raw) {
   if (m) {
     kind = m[1].toLowerCase()
     rest = rest.slice(m[0].length)
+  } else if (/^\$/.test(rest.trim())) {
+    // Legado 里 JSON 规则常直接写 $.xxx / $..xxx，未标注 @json
+    kind = 'json'
   }
   let attr = null
   const am = /@(text|html|href|src|title|content|ownText|outerHtml)\s*$/i.exec(rest)
@@ -163,9 +166,26 @@ export function nodeValue(node, attr) {
 }
 
 /* ---------------- JSON ---------------- */
+function deepFind(node, key, out = []) {
+  if (node == null || out.length > 500) return out
+  if (Array.isArray(node)) {
+    for (const item of node) deepFind(item, key, out)
+  } else if (typeof node === 'object') {
+    if (key in node) out.push(node[key])
+    for (const value of Object.values(node)) deepFind(value, key, out)
+  }
+  return out
+}
+
 export function jsonPath(data, path) {
   const p = String(path || '').trim()
   if (!p || p === '$') return data
+  // 支持 $..key 递归下降（只取第一个结果，调用方可用 selectAll）
+  const recursive = /^\$\.\.([\w$]+)$/.exec(p)
+  if (recursive) {
+    const found = deepFind(data, recursive[1])
+    return found.length ? found[0] : null
+  }
   const segs = p
     .replace(/^\$\.?/, '')
     .replace(/\[(\d+)\]/g, '.$1')
@@ -183,6 +203,22 @@ export function jsonPath(data, path) {
 
 function jsonSelect(data, path) {
   const p = String(path || '').trim()
+
+  // $..key[*] / $..key：递归下降
+  const rec = /^\$\.\.([\w$]+)(\[\*\])?$/.exec(p)
+  if (rec) {
+    const found = deepFind(data, rec[1])
+    if (rec[2]) return found.flatMap((v) => (Array.isArray(v) ? v : [v]))
+    return found
+  }
+
+  // $.obj.* ：对象的每个值
+  if (/\.\*$/.test(p)) {
+    const value = jsonPath(data, p.replace(/\.\*$/, ''))
+    if (value == null) return []
+    return Array.isArray(value) ? value : Object.values(value)
+  }
+
   const arraySeg = /\[\*\]/.exec(p)
   if (arraySeg) {
     const before = p.slice(0, arraySeg.index)

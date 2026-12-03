@@ -1,8 +1,8 @@
 import { icon } from '../ui/icons.js'
-import { esc, fmtPercent } from '../ui/dom.js'
+import { esc } from '../ui/dom.js'
 import { toast } from '../ui/feedback.js'
 import { navigate } from '../app/router.js'
-import { listSources, saveBook, putChapters, getBook, uid, now } from '../storage/repo.js'
+import { listSources, saveBook, putChapters, uid, now } from '../storage/repo.js'
 import { SourceEngine } from '../sources/engine.js'
 import { db } from '../storage/db.js'
 import { pickCover } from '../reader/cover.js'
@@ -11,7 +11,12 @@ const state = {
   keyword: '',
   sources: [],
   selected: new Set(),
-  running: false
+  running: false,
+  results: new Map(), // key -> { item, source }
+  seen: new Set(),
+  done: 0,
+  failed: 0,
+  total: 0
 }
 
 export async function renderSearch(view) {
@@ -77,88 +82,106 @@ async function runSearch(view, keyword) {
   state.keyword = keyword
   const sources = state.sources.filter((s) => state.selected.has(s.id))
   if (!sources.length) return toast('先选择至少一个书源')
-  state.running = true
-  const body = view.querySelector('#search-body')
-  body.innerHTML = `<div class="search-loading"><span class="spinner"></span>正在搜索 ${sources.length} 个书源…</div>`
 
-  const groups = []
-  const errors = []
+  state.running = true
+  state.results.clear()
+  state.seen.clear()
+  state.done = 0
+  state.failed = 0
+  state.total = sources.length
+
+  const body = view.querySelector('#search-body')
+  body.innerHTML = `
+    <div class="result-status" id="result-status">
+      <span class="spinner"></span><span id="status-text">正在搜索 ${sources.length} 个书源…</span>
+    </div>
+    <div class="result-list" id="result-list"></div>
+    <div class="empty" id="search-empty" hidden>
+      ${icon('search')}<p>没有找到结果。<br />换一个书源或关键词试试。</p>
+    </div>
+  `
+  const list = body.querySelector('#result-list')
+  const statusText = body.querySelector('#status-text')
+  const statusBox = body.querySelector('#result-status')
+
+  list.addEventListener('click', async (event) => {
+    const row = event.target.closest('.result-row')
+    if (!row) return
+    const entry = state.results.get(row.dataset.key)
+    if (!entry) return
+    row.classList.add('busy')
+    try {
+      const book = await addToShelf(entry.source, entry.item)
+      toast(`《${book.title}》已加入书架`)
+      navigate(`/book/${book.id}`)
+    } catch (err) {
+      toast(err.message)
+    } finally {
+      row.classList.remove('busy')
+    }
+  })
+
   const queue = [...sources]
-  const workers = Array.from({ length: Math.min(3, queue.length) }, async () => {
+  const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
     while (queue.length) {
       const source = queue.shift()
-      const engine = new SourceEngine(source)
       try {
-        const res = await engine.search(keyword)
-        if (res.items.length) groups.push({ source, items: res.items, diagnostics: res.diagnostics })
+        const res = await new SourceEngine(source).search(keyword)
+        appendResults(list, source, res.items)
       } catch (err) {
-        errors.push({ source, message: err.message })
+        state.failed++
+        console.warn(`[search] ${source.name}: ${err.message}`)
+      } finally {
+        state.done++
+        updateStatus(statusText, statusBox, false)
       }
-      paintResults(body, groups, errors)
     }
   })
+
   await Promise.all(workers)
   state.running = false
-  paintResults(body, groups, errors, true)
+  updateStatus(statusText, statusBox, true)
+  if (!state.results.size) body.querySelector('#search-empty').hidden = false
 }
 
-function paintResults(body, groups, errors, done = false) {
-  const total = groups.reduce((n, g) => n + g.items.length, 0)
-  body.innerHTML = `
-    ${total ? '' : done ? `<div class="empty">${icon('search')}<p>没有找到结果。<br />换一个书源或关键词试试。</p></div>` : ''}
-    ${groups
-      .map(
-        (g) => `<section class="result-group">
-          <div class="result-group-head"><span>${esc(g.source.name)}</span><span>${g.items.length}</span></div>
-          ${g.items
-            .map(
-              (item, i) => `<button class="result-row" data-group="${groups.indexOf(g)}" data-i="${i}">
-                <span class="result-cover" style="background:${esc(pickCover(item.name))}">
-                  <span>${esc(String(item.name).slice(0, 2))}</span>
-                </span>
-                <span class="result-main">
-                  <span class="result-title">${esc(item.name)}</span>
-                  <span class="result-sub">${esc(item.author || '佚名')}${item.kind ? ` · ${esc(item.kind)}` : ''}</span>
-                  <span class="result-sub">${esc(item.lastChapter || '')}</span>
-                </span>
-                <span class="result-mark">加入书架</span>
-              </button>`
-            )
-            .join('')}
-        </section>`
-      )
-      .join('')}
-    ${
-      errors.length
-        ? `<section class="result-errors">
-            <div class="result-group-head"><span>未能完成的源</span><span>${errors.length}</span></div>
-            ${errors
-              .map(
-                (e) => `<div class="result-error"><b>${esc(e.source.name)}</b><span>${esc(e.message)}</span></div>`
-              )
-              .join('')}
-          </section>`
-        : ''
-    }
-  `
+/** 每搜到一本就追加一行，不等全部完成 */
+function appendResults(list, source, items) {
+  const frag = document.createDocumentFragment()
+  for (const item of items) {
+    const key = `${item.name}|${item.author || ''}`
+    if (state.seen.has(key)) continue
+    state.seen.add(key)
+    state.results.set(key, { item, source })
 
-  body.querySelectorAll('.result-row').forEach((row) => {
-    row.addEventListener('click', async () => {
-      const group = groups[Number(row.dataset.group)]
-      const item = group.items[Number(row.dataset.i)]
-      if (!group || !item) return
-      row.classList.add('busy')
-      try {
-        const book = await addToShelf(group.source, item)
-        toast(`《${book.title}》已加入书架`)
-        navigate(`/book/${book.id}`)
-      } catch (err) {
-        toast(err.message)
-      } finally {
-        row.classList.remove('busy')
-      }
-    })
-  })
+    const row = document.createElement('button')
+    row.className = 'result-row'
+    row.dataset.key = key
+    row.innerHTML = `
+      <span class="result-cover" style="background:${esc(pickCover(item.name))}">
+        <span>${esc(String(item.name).slice(0, 2))}</span>
+      </span>
+      <span class="result-main">
+        <span class="result-title">${esc(item.name)}</span>
+        <span class="result-sub">${esc(item.author || '佚名')}${item.kind ? ` · ${esc(item.kind)}` : ''}</span>
+        <span class="result-sub">${esc(source.name)}</span>
+      </span>
+      <span class="result-mark">加入书架</span>
+    `
+    frag.appendChild(row)
+  }
+  if (frag.childNodes.length) list.appendChild(frag)
+}
+
+function updateStatus(textEl, box, finished) {
+  const count = state.results.size
+  if (finished) {
+    box.classList.add('is-done')
+    box.querySelector('.spinner')?.remove()
+    const failed = state.failed ? ` · ${state.failed} 个源失败` : ''
+    textEl.textContent = count ? `共 ${count} 本${failed}` : `没有找到结果${failed}`
+    return
+  }
+  textEl.textContent = `已找到 ${count} 本 · ${state.done}/${state.total} 个书源`
 }
 
 export async function addToShelf(source, item) {

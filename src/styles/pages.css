@@ -1339,3 +1339,21 @@
 .tab[aria-selected='true'] svg {
   transform: scale(1.06);
 }
+
+/* ================= 搜索结果（扁平流式列表） ================= */
+.result-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 2px 12px;
+  font-size: 12px;
+  color: var(--muted);
+  min-height: 20px;
+}
+.result-status.is-done {
+  color: var(--faint);
+}
+.result-list {
+  display: flex;
+  flex-direction: column;
+}

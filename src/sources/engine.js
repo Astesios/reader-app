@@ -43,11 +43,30 @@ export class SourceEngine {
     return url
   }
 
+  /** Legado 允许 searchUrl 后面接 ,{"method":"POST",...} 选项 */
+  splitOptions(raw) {
+    const idx = String(raw).indexOf(',{')
+    if (idx === -1) return { url: raw, options: null }
+    try {
+      return { url: raw.slice(0, idx), options: JSON.parse(raw.slice(idx + 1)) }
+    } catch {
+      return { url: raw, options: null }
+    }
+  }
+
   /** 搜索 */
   async search(keyword, { page = 1 } = {}) {
     this.diagnostics = []
     if (!this.source.searchUrl) throw new Error('该书源没有配置 searchUrl')
-    const url = this.buildUrl(this.source.searchUrl, { key: keyword, page })
+    const { url: rawUrl, options } = this.splitOptions(this.source.searchUrl)
+    if (/^\s*@js\s*:/i.test(rawUrl) || /^\s*<js>/i.test(rawUrl)) {
+      throw new Error('该源搜索使用 JavaScript 规则，纯前端无法执行')
+    }
+    if (options?.method && String(options.method).toUpperCase() !== 'GET') {
+      throw new Error(`该源使用 ${options.method} 搜索请求，纯前端暂不支持`)
+    }
+    // 相对路径（如 /search/?keyword=）必须拼上书源站点，否则会打到本站导致 404
+    const url = absoluteUrl(this.buildUrl(rawUrl, { key: keyword, page }), this.source.url)
     await this.limit()
     let html
     try {
