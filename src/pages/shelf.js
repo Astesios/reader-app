@@ -36,7 +36,6 @@ export function renderShelf() {
         <button class="search shelf-search" id="search-entry" aria-label="搜索书名、作者">
           ${icon('search')}
           <span style="flex:1;text-align:left;font-size:16px;color:#b6b2a9">搜索书名、作者</span>
-          <span class="search-hint">${icon('command')}</span>
         </button>
 
         <div id="continue-slot"></div>

@@ -132,14 +132,6 @@
 .search input::placeholder {
   color: #b6b2a9;
 }
-.search .search-hint {
-  flex: none;
-  color: #c2beb4;
-}
-.search .search-hint svg {
-  width: 17px;
-  height: 17px;
-}
 
 /* ============ 筛选胶囊 ============ */
 .pills {
