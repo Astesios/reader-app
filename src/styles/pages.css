@@ -927,35 +927,6 @@
   line-height: 1.65;
   color: #8a6a3d;
 }
-.scan-stage {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding-bottom: 8px;
-}
-.scan-stage video {
-  width: 100%;
-  max-height: 46dvh;
-  border-radius: 16px;
-  background: #111;
-  object-fit: cover;
-}
-.scan-frame {
-  width: 180px;
-  height: 180px;
-  margin-top: -46dvh;
-  margin-bottom: calc(46dvh - 180px);
-  border: 2px solid rgba(255, 255, 255, 0.75);
-  border-radius: 18px;
-  box-shadow: 0 0 0 999px rgba(17, 17, 17, 0.28);
-  pointer-events: none;
-}
-.scan-tip {
-  font-size: 12px;
-  color: var(--muted);
-}
-
 /* ================= 更新提示 ================= */
 .update-banner {
   position: fixed;
@@ -1029,35 +1000,269 @@
   padding-bottom: 8px;
 }
 
-/* ================= 扫码导入 ================= */
+/* ================= 扫码导入 =================
+   Apple 式取景：暗角聚焦、四角标记、匀速扫描线；
+   状态用材质色块表达（信息/成功/错误），动效只碰 transform/opacity。 */
 .scan-panel {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
+  padding-bottom: 4px;
 }
 .scan-video {
-  border-radius: 16px;
+  border-radius: 20px;
   overflow: hidden;
-  background: #111;
+  background: #0b0d0c;
+  box-shadow: 0 18px 36px -28px rgba(0, 0, 0, 0.55);
 }
 .scan-video:empty {
   display: none;
 }
-.scan-status {
+.scanner {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  background: #0b0d0c;
+}
+.scanner-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.scanner-shade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(58% 52% at 50% 50%, transparent 42%, rgba(0, 0, 0, 0.46) 100%);
+}
+.scanner-frame {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  width: min(60%, 208px);
+  aspect-ratio: 1;
+  pointer-events: none;
+}
+.scanner-frame i {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  border: 1.6px solid rgba(255, 255, 255, 0.92);
+  transition: border-color 0.2s cubic-bezier(0.23, 1, 0.32, 1);
+}
+.scanner-frame i.c1 {
+  left: 0;
+  top: 0;
+  border-right: 0;
+  border-bottom: 0;
+  border-top-left-radius: 12px;
+}
+.scanner-frame i.c2 {
+  right: 0;
+  top: 0;
+  border-left: 0;
+  border-bottom: 0;
+  border-top-right-radius: 12px;
+}
+.scanner-frame i.c3 {
+  left: 0;
+  bottom: 0;
+  border-right: 0;
+  border-top: 0;
+  border-bottom-left-radius: 12px;
+}
+.scanner-frame i.c4 {
+  right: 0;
+  bottom: 0;
+  border-left: 0;
+  border-top: 0;
+  border-bottom-right-radius: 12px;
+}
+.scanner-sweep {
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  top: 8%;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.9), transparent);
+  box-shadow: 0 0 14px rgba(255, 255, 255, 0.55);
+  animation: scanner-sweep 2.6s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+@keyframes scanner-sweep {
+  0% {
+    transform: translateY(0);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  88% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(calc(min(60vw, 208px) * 0.84));
+    opacity: 0;
+  }
+}
+.scanner-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  transition: transform 0.12s cubic-bezier(0.23, 1, 0.32, 1);
+}
+.scanner-close:active {
+  transform: scale(0.92);
+}
+.scanner-close svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* 状态色块 */
+.scan-feedback {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
   font-size: 12.5px;
   line-height: 1.65;
-  color: var(--muted);
-  padding: 0 2px;
-  word-break: break-all;
+  color: var(--ink-3);
+  word-break: break-word;
+  transition:
+    background 0.2s cubic-bezier(0.23, 1, 0.32, 1),
+    color 0.2s cubic-bezier(0.23, 1, 0.32, 1),
+    border-color 0.2s cubic-bezier(0.23, 1, 0.32, 1);
 }
-.scan-status[data-kind='error'] {
-  color: #9a5a4a;
-}
-.scan-status[data-kind='ok'] {
+.scan-feedback[data-kind='ok'] {
+  background: var(--green-wash);
   color: var(--green-ink);
+  border-color: transparent;
 }
+.scan-feedback[data-kind='error'] {
+  background: #f7ece7;
+  color: #8d4a3c;
+  border-color: transparent;
+}
+.scan-feedback-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  display: grid;
+  place-items: center;
+}
+.scan-feedback-icon svg {
+  width: 18px;
+  height: 18px;
+}
+.scan-feedback-icon.pop {
+  animation: scan-pop 0.34s cubic-bezier(0.34, 1.4, 0.5, 1) both;
+}
+@keyframes scan-pop {
+  from {
+    transform: scale(0.5);
+    opacity: 0.3;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+.scan-feedback[data-kind='error'] {
+  animation: scan-shake 0.32s cubic-bezier(0.23, 1, 0.32, 1) 1;
+}
+@keyframes scan-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-3px);
+  }
+  75% {
+    transform: translateX(3px);
+  }
+}
+
+/* 状态联动取景框 */
+.scan-panel[data-state='importing'] .scanner-frame i {
+  border-color: var(--champagne);
+}
+.scan-panel[data-state='importing'] .scanner-sweep {
+  animation-play-state: paused;
+  opacity: 0.35;
+}
+.scan-panel[data-state='ok'] .scanner-frame i {
+  border-color: #9fd0ae;
+}
+.scan-panel[data-state='ok'] .scanner-sweep,
+.scan-panel[data-state='error'] .scanner-sweep {
+  animation: none;
+  opacity: 0;
+}
+.scan-panel[data-state='error'] .scanner-frame i {
+  border-color: #e2a08c;
+}
+
 .scan-actions {
   display: flex;
   gap: 10px;
-  flex-wrap: wrap;
+}
+.scan-action {
+  flex: 1;
+  height: 46px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--ink-2);
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  transition:
+    transform 0.12s cubic-bezier(0.23, 1, 0.32, 1),
+    background 0.2s ease;
+}
+.scan-action svg {
+  width: 16px;
+  height: 16px;
+}
+.scan-action:active {
+  transform: scale(0.97);
+}
+.scan-action.primary {
+  background: var(--green);
+  border-color: transparent;
+  color: #f7f5ef;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scanner-sweep {
+    animation: none;
+    opacity: 0.25;
+  }
+  .scan-feedback,
+  .scan-feedback-icon {
+    animation: none !important;
+  }
+  .scan-panel[data-state='importing'] .scanner-sweep {
+    opacity: 0.25;
+  }
 }

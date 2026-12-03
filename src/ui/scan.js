@@ -1,8 +1,12 @@
 import jsQR from 'jsqr'
+import { icon } from './icons.js'
 
 /**
  * 调用相机扫码，返回二维码文本；用户取消或环境不支持时返回 null。
  * iOS 必须由用户手势触发，且需要 HTTPS。
+ *
+ * 取景界面遵循 Apple 的「暗角聚焦 + 四角标记 + 匀速扫描线」：
+ * 只动 transform/opacity；关闭按钮按压即时反馈。
  */
 export async function scanQrCode({ container } = {}) {
   if (!navigator.mediaDevices?.getUserMedia) {
@@ -14,17 +18,22 @@ export async function scanQrCode({ container } = {}) {
   })
   const wrapper = container || document.createElement('div')
   wrapper.innerHTML = `
-    <div class="scan-stage">
-      <video playsinline muted autoplay></video>
-      <div class="scan-frame"></div>
-      <p class="scan-tip">把书源二维码放进框内</p>
-      <button class="pill" data-act="cancel" style="margin-top:14px">取消</button>
+    <div class="scanner" data-scanning="true">
+      <video class="scanner-video" playsinline muted autoplay></video>
+      <div class="scanner-shade"></div>
+      <div class="scanner-frame" aria-hidden="true">
+        <i class="c1"></i><i class="c2"></i><i class="c3"></i><i class="c4"></i>
+        <span class="scanner-sweep"></span>
+      </div>
+      <button class="scanner-close" type="button" data-act="cancel" aria-label="关闭扫码">
+        ${icon('x')}
+      </button>
     </div>
   `
-  const video = wrapper.querySelector('video')
+  const video = wrapper.querySelector('.scanner-video')
   video.srcObject = stream
 
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve) => {
     let stopped = false
     let raf = 0
     const canvas = document.createElement('canvas')
@@ -35,6 +44,7 @@ export async function scanQrCode({ container } = {}) {
       cancelAnimationFrame(raf)
       stream.getTracks().forEach((t) => t.stop())
       video.srcObject = null
+      wrapper.querySelector('.scanner')?.setAttribute('data-scanning', 'false')
     }
     wrapper.querySelector('[data-act="cancel"]').addEventListener('click', () => {
       stop()
@@ -62,6 +72,15 @@ export async function scanQrCode({ container } = {}) {
       raf = requestAnimationFrame(tick)
     }
     raf = requestAnimationFrame(tick)
+
+    // 页面被关闭或跳转时释放摄像头
+    window.addEventListener(
+      'pagehide',
+      () => {
+        if (!stopped) stop()
+      },
+      { once: true }
+    )
   })
 }
 

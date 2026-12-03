@@ -269,30 +269,60 @@ function openLinkSheet(root) {
 async function openScanSheet(root) {
   const body = document.createElement('div')
   body.innerHTML = `
-    <div class="scan-panel">
+    <div class="scan-panel" data-state="scanning">
       <div class="scan-video" id="scan-video"></div>
-      <p class="scan-status" id="scan-status">把书源二维码放进框内</p>
+      <div class="scan-feedback" data-kind="info" role="status" aria-live="polite">
+        <span class="scan-feedback-icon" id="scan-icon">${icon('qr')}</span>
+        <span class="scan-feedback-text" id="scan-status">正在启动相机…</span>
+      </div>
       <div class="scan-actions">
-        <button class="pill" data-act="image">从图片识别</button>
-        <button class="pill" data-act="link">改用链接导入</button>
+        <button class="scan-action primary" data-act="image">
+          ${icon('file')}<span>从图片识别</span>
+        </button>
+        <button class="scan-action" data-act="link">
+          ${icon('globe')}<span>链接导入</span>
+        </button>
       </div>
     </div>
   `
-  const { close } = openSheet({ title: '扫描书源二维码', body })
-  const status = body.querySelector('#scan-status')
-  const setStatus = (text, kind = '') => {
-    status.textContent = text
-    status.dataset.kind = kind
+  const { close } = openSheet({
+    title: '扫描书源二维码',
+    subtitle: '识别后自动导入，二维码通常在书源详情页',
+    body
+  })
+
+  const panel = body.querySelector('.scan-panel')
+  const feedback = body.querySelector('.scan-feedback')
+  const statusEl = body.querySelector('#scan-status')
+  const iconEl = body.querySelector('#scan-icon')
+
+  const setState = (state, { text, kind = 'info', iconName = 'qr', pulse = false } = {}) => {
+    panel.dataset.state = state
+    if (text != null) statusEl.textContent = text
+    if (kind) feedback.dataset.kind = kind
+    if (iconName) iconEl.innerHTML = icon(iconName)
+    if (pulse) {
+      iconEl.classList.remove('pop')
+      // 强制重排以重播 pop
+      void iconEl.offsetWidth
+      iconEl.classList.add('pop')
+    }
   }
 
   const handleText = async (text) => {
-    setStatus(`已识别：${text.slice(0, 56)}${text.length > 56 ? '…' : ''}`)
+    setState('importing', {
+      text: `已识别：${text.slice(0, 56)}${text.length > 56 ? '…' : ''}`,
+      kind: 'info',
+      iconName: 'layers'
+    })
     try {
       const result = await importText(text, root)
-      setStatus(`已导入 ${result.count} 个书源`, 'ok')
-      setTimeout(close, 900)
+      setState('ok', { text: `已导入 ${result.count} 个书源`, kind: 'ok', iconName: 'check', pulse: true })
+      setTimeout(close, 1000)
+      return true
     } catch (err) {
-      setStatus(err.message, 'error')
+      setState('error', { text: err.message, kind: 'error', iconName: 'info', pulse: true })
+      return false
     }
   }
 
@@ -302,12 +332,21 @@ async function openScanSheet(root) {
     try {
       const { decodeQrFromImage } = await import('../ui/scan.js')
       const text = await decodeQrFromImage(files[0])
-      if (!text) return setStatus('这张图片里没有识别到二维码', 'error')
+      if (!text) {
+        setState('error', {
+          text: '这张图片里没有识别到二维码，换一张清晰一点、正对的图片试试。',
+          kind: 'error',
+          iconName: 'info',
+          pulse: true
+        })
+        return
+      }
       await handleText(text)
     } catch (err) {
-      setStatus(`图片识别失败：${err.message}`, 'error')
+      setState('error', { text: `图片识别失败：${err.message}`, kind: 'error', iconName: 'info', pulse: true })
     }
   })
+
   body.querySelector('[data-act="link"]').addEventListener('click', () => {
     close()
     openLinkSheet(root)
@@ -315,13 +354,26 @@ async function openScanSheet(root) {
 
   try {
     const { scanQrCode } = await import('../ui/scan.js')
+    setState('scanning', { text: '将二维码放入框内', kind: 'info', iconName: 'qr' })
     const text = await scanQrCode({ container: body.querySelector('#scan-video') })
-    if (text) await handleText(text)
+    if (!text) {
+      setState('scanning', {
+        text: '已关闭相机。可以从图片识别，或用链接导入。',
+        kind: 'info',
+        iconName: 'info'
+      })
+      return
+    }
+    await handleText(text)
   } catch (err) {
-    setStatus(`相机不可用：${err.message}。可以用「从图片识别」，或下载 JSON 后用文件导入。`, 'error')
+    setState('error', {
+      text: `相机不可用：${err.message}。可以从图片识别，或用链接导入。`,
+      kind: 'error',
+      iconName: 'wifiOff',
+      pulse: true
+    })
   }
 }
-
 /* ---------------- 书源详情 ---------------- */
 async function openSourceDetail(id, root) {
   const source = await db.sources.get(id)
