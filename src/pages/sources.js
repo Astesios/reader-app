@@ -72,13 +72,19 @@ async function paintSources(root, keyword = '') {
         ${list
           .map((s) => {
             const js = findJsRules(s).length
+            const searchJs = /^\s*@js\s*:/i.test(s.searchUrl || '')
+            const badge = searchJs
+              ? '<span class="source-badge warn">搜索需 JS</span>'
+              : js
+                ? `<span class="source-badge warn">${js} 条 JS</span>`
+                : '<span class="source-badge">可用</span>'
             return `<button class="source-item" data-id="${esc(s.id)}" data-enabled="${s.enabled !== false}">
               <span class="source-glyph">${esc(String(s.name).slice(0, 1))}</span>
               <span class="source-main">
                 <span class="source-name">${esc(s.name)}</span>
                 <span class="source-url">${esc(hostOf(s.url))}</span>
               </span>
-              ${js ? `<span class="source-badge warn">${js} 条 JS</span>` : `<span class="source-badge">可用</span>`}
+              ${badge}
             </button>`
           })
           .join('')}
@@ -116,6 +122,11 @@ function openImportSheet(root) {
     <button class="sheet-row" data-act="scan">
       <span class="row-icon">${icon('qr')}</span>
       <span class="row-main"><span class="row-title">扫描二维码</span><span class="row-desc">相机或相册图片</span></span>
+      <span class="row-end">${icon('chevronRight')}</span>
+    </button>
+    <button class="sheet-row" data-act="link">
+      <span class="row-icon">${icon('globe')}</span>
+      <span class="row-main"><span class="row-title">从链接导入</span><span class="row-desc">粘贴 JSON 地址，站点允许跨域时可直接读取</span></span>
       <span class="row-end">${icon('chevronRight')}</span>
     </button>
     <button class="sheet-row" data-act="sub">
@@ -166,42 +177,148 @@ function openImportSheet(root) {
     close()
     openScanSheet(root)
   })
+  body.querySelector('[data-act="link"]').addEventListener('click', () => {
+    close()
+    openLinkSheet(root)
+  })
   body.querySelector('[data-act="sub"]').addEventListener('click', () => {
     close()
     openSubscriptionSheet(root)
   })
 }
 
-async function importText(text, root) {
+/** 按内容类型导入：JSON 文本 / yuedu:// JSON / http(s) 链接 */
+async function importText(raw, root) {
+  let text = String(raw || '').trim()
+  if (!text) throw new Error('内容为空')
+
+  if (/^https?:\/\//i.test(text)) {
+    const { fetchText } = await import('../sources/fetcher.js')
+    try {
+      text = await fetchText(text, { timeout: 20000 })
+    } catch (err) {
+      const hint =
+        err.kind === 'cors'
+          ? '该书源站点没有允许跨域读取。请用 Safari 打开这个链接，把 JSON 下载到「文件」后，再用「导入 JSON 文件」添加。'
+          : err.message
+      throw new Error(`无法读取该书源链接：${hint}`)
+    }
+  } else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text) && !/^yuedu:\/\//i.test(text)) {
+    throw new Error(
+      `二维码里是「${text.slice(0, 48)}」形式的链接，不是书源 JSON。请在浏览器打开该链接，下载 JSON 后用「导入 JSON 文件」添加。`
+    )
+  }
+
   const sources = parseBookSources(text)
   let ok = 0
+  const warnings = []
   for (const source of sources) {
     const issues = validateSource(source)
     const blocking = issues.filter((i) => !i.includes('JavaScript'))
     if (blocking.length && !source.ruleSearch?.bookList) {
-      toast(`「${source.name}」缺少必要规则，已跳过`)
+      warnings.push(`「${source.name}」缺少必要规则，已跳过`)
       continue
+    }
+    if (/^\s*@js\s*:/i.test(source.searchUrl || '')) {
+      warnings.push(`「${source.name}」的搜索地址是 JavaScript，导入后无法搜索`)
     }
     await saveSource(source)
     ok++
   }
   await paintSources(root)
-  toast(ok ? `已导入 ${ok} 个书源` : '没有可导入的书源')
+  if (ok) {
+    toast(`已导入 ${ok} 个书源${warnings.length ? `；${warnings[0]}` : ''}`, warnings.length ? 4200 : 2200)
+  } else {
+    toast(warnings[0] || '没有可导入的书源')
+  }
+  return { count: ok, warnings }
+}
+
+function openLinkSheet(root) {
+  const wrap = document.createElement('div')
+  wrap.innerHTML = `<p style="font-size:12px;color:var(--muted);margin-bottom:10px;line-height:1.7">粘贴书源 JSON 的地址。目标站点允许跨域时可以直接读取；不允许时请下载 JSON 文件再用「导入 JSON 文件」。</p>`
+  const input = document.createElement('input')
+  input.placeholder = 'https://example.com/source.json'
+  input.style.cssText =
+    'width:100%;height:44px;border-radius:12px;border:1px solid var(--hairline);padding:0 12px;background:var(--surface);font-size:13px'
+  wrap.appendChild(input)
+  const btn = document.createElement('button')
+  btn.className = 'primary-btn'
+  btn.style.marginTop = '14px'
+  btn.textContent = '导入'
+  wrap.appendChild(btn)
+  const { close } = openSheet({ title: '从链接导入', body: wrap })
+  btn.addEventListener('click', async () => {
+    const url = input.value.trim()
+    if (!url) return toast('请填写链接')
+    btn.textContent = '读取中…'
+    btn.disabled = true
+    try {
+      const result = await importText(url, root)
+      if (result.count) close()
+    } catch (err) {
+      toast(err.message, 5200)
+    } finally {
+      btn.textContent = '导入'
+      btn.disabled = false
+    }
+  })
 }
 
 /* ---------------- 扫码 ---------------- */
 async function openScanSheet(root) {
   const body = document.createElement('div')
+  body.innerHTML = `
+    <div class="scan-panel">
+      <div class="scan-video" id="scan-video"></div>
+      <p class="scan-status" id="scan-status">把书源二维码放进框内</p>
+      <div class="scan-actions">
+        <button class="pill" data-act="image">从图片识别</button>
+        <button class="pill" data-act="link">改用链接导入</button>
+      </div>
+    </div>
+  `
   const { close } = openSheet({ title: '扫描书源二维码', body })
+  const status = body.querySelector('#scan-status')
+  const setStatus = (text, kind = '') => {
+    status.textContent = text
+    status.dataset.kind = kind
+  }
+
+  const handleText = async (text) => {
+    setStatus(`已识别：${text.slice(0, 56)}${text.length > 56 ? '…' : ''}`)
+    try {
+      const result = await importText(text, root)
+      setStatus(`已导入 ${result.count} 个书源`, 'ok')
+      setTimeout(close, 900)
+    } catch (err) {
+      setStatus(err.message, 'error')
+    }
+  }
+
+  body.querySelector('[data-act="image"]').addEventListener('click', async () => {
+    const files = await pickFile({ accept: 'image/*' })
+    if (!files.length) return
+    try {
+      const { decodeQrFromImage } = await import('../ui/scan.js')
+      const text = await decodeQrFromImage(files[0])
+      if (!text) return setStatus('这张图片里没有识别到二维码', 'error')
+      await handleText(text)
+    } catch (err) {
+      setStatus(`图片识别失败：${err.message}`, 'error')
+    }
+  })
+  body.querySelector('[data-act="link"]').addEventListener('click', () => {
+    close()
+    openLinkSheet(root)
+  })
+
   try {
     const { scanQrCode } = await import('../ui/scan.js')
-    const text = await scanQrCode({ container: body })
-    if (text) {
-      close()
-      await importText(text, root)
-    }
+    const text = await scanQrCode({ container: body.querySelector('#scan-video') })
+    if (text) await handleText(text)
   } catch (err) {
-    body.innerHTML = `<p style="font-size:13px;color:var(--muted);line-height:1.7">${esc(err.message)}。<br />可以从「导入 JSON 文件」选择二维码图片。</p>`
+    setStatus(`相机不可用：${err.message}。可以用「从图片识别」，或下载 JSON 后用文件导入。`, 'error')
   }
 }
 
@@ -219,8 +336,13 @@ async function openSourceDetail(id, root) {
       <p><span>规则</span>搜索 ${countRules(source.ruleSearch)} · 详情 ${countRules(source.ruleBookInfo)} · 目录 ${countRules(source.ruleToc)} · 正文 ${countRules(source.ruleContent)}</p>
     </div>
     ${
-      issues.length
-        ? `<div class="issue-box">${issues.map((i) => `<p>${esc(i)}</p>`).join('')}</div>`
+      issues.length || /^\s*@js\s*:/i.test(source.searchUrl || '')
+        ? `<div class="issue-box">${[
+            ...issues.map((i) => `<p>${esc(i)}</p>`),
+            /^\s*@js\s*:/i.test(source.searchUrl || '')
+              ? '<p>搜索地址使用 JavaScript，阅间不执行脚本，这个源无法搜索。</p>'
+              : ''
+          ].join('')}</div>`
         : '<p style="font-size:13px;color:var(--green-ink);margin:6px 0 14px">规则结构完整</p>'
     }
     <button class="sheet-row" data-act="toggle">

@@ -1028,3 +1028,36 @@
 .detail-page .detail-section:last-child {
   padding-bottom: 8px;
 }
+
+/* ================= 扫码导入 ================= */
+.scan-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.scan-video {
+  border-radius: 16px;
+  overflow: hidden;
+  background: #111;
+}
+.scan-video:empty {
+  display: none;
+}
+.scan-status {
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--muted);
+  padding: 0 2px;
+  word-break: break-all;
+}
+.scan-status[data-kind='error'] {
+  color: #9a5a4a;
+}
+.scan-status[data-kind='ok'] {
+  color: var(--green-ink);
+}
+.scan-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
