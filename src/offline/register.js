@@ -17,8 +17,9 @@ function showUpdateBanner(onUpdate) {
   banner.querySelector('#update-now').addEventListener('click', async () => {
     banner.remove()
     banner = null
+    // updateSW(true) 会在新版本接管页面（controlling）后自动刷新，无需手动 reload，
+    // 手动 reload 会抢在新版本激活之前执行。
     await onUpdate()
-    setTimeout(() => location.reload(), 300)
   })
   banner.querySelector('#update-later').addEventListener('click', () => {
     banner.classList.remove('show')
