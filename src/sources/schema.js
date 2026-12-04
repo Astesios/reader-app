@@ -1,3 +1,5 @@
+import { hasUnsupportedScript } from './ruleTransforms.js'
+
 /**
  * 书源 Schema —— 对齐「阅读」(Legado) 书源 JSON 结构。
  *
@@ -108,23 +110,19 @@ export function validateSource(source) {
   if (!source.ruleSearch?.bookList && !source.ruleExplore?.bookList) issues.push('缺少书籍列表规则')
   const jsRules = findJsRules(source)
   if (jsRules.length) {
-    issues.push(`包含 ${jsRules.length} 条 JavaScript 规则（阅间不执行，将跳过）：${jsRules.slice(0, 3).join('、')}`)
+    issues.push(`包含 ${jsRules.length} 条暂不支持的 JavaScript 规则：${jsRules.slice(0, 3).join('、')}`)
   }
   return issues
 }
 
-/** 找出所有 @js: 规则路径 */
+/** 找出无法转成声明式操作的脚本规则路径。 */
 export function findJsRules(source) {
-  const found = []
-  const walk = (obj, path) => {
-    for (const [k, v] of Object.entries(obj || {})) {
-      if (k === 'raw') continue
-      const p = path ? `${path}.${k}` : k
-      if (typeof v === 'string' && /@js\s*:/i.test(v)) found.push(p)
-      else if (v && typeof v === 'object' && !Array.isArray(v)) walk(v, p)
+  const found = ['searchUrl', 'exploreUrl'].filter((field) => /@js\s*:|<js\s*>/i.test(source[field]))
+  for (const group of RULE_GROUPS) {
+    for (const [field, value] of Object.entries(source[group] || {})) {
+      if (typeof value === 'string' && hasUnsupportedScript(value)) found.push(`${group}.${field}`)
     }
   }
-  walk(source)
   return found
 }
 

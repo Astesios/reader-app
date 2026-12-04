@@ -1,4 +1,4 @@
-import { getString, getElements, absoluteUrl } from './rules.js'
+import { getString, getElements, absoluteUrl, RuleError } from './rules.js'
 import { rateLimiter } from './fetcher.js'
 import { requestSource } from './sourceRequest.js'
 import { prepareSearchRequest } from './searchRequest.js'
@@ -6,7 +6,7 @@ import { validateSource, findJsRules } from './schema.js'
 
 /**
  * 书源执行引擎：搜索 → 详情 → 目录 → 正文。
- * 按已支持的 Legado 书源字段执行；@js: 规则会被跳过并记录诊断。
+ * 按已支持的 Legado 书源字段执行并记录不兼容的规则。
  */
 export class SourceEngine {
   constructor(source) {
@@ -51,11 +51,13 @@ export class SourceEngine {
     const items = []
     let elements = []
     try {
-      elements = getElements(html, rule.bookList || '')
+      if (!rule.bookList) throw new RuleError('', '书源缺少搜索结果列表规则')
+      elements = getElements(html, rule.bookList)
     } catch (err) {
       this.log('ruleSearch.bookList', err, rule.bookList)
       throw new Error(`书籍列表规则执行失败：${err.message}`)
     }
+    let invalidLinks = 0
     for (const el of elements.slice(0, 60)) {
       const item = { sourceId: this.source.id, sourceName: this.source.name }
       for (const field of ['name', 'author', 'kind', 'wordCount', 'lastChapter', 'intro', 'coverUrl', 'bookUrl']) {
@@ -64,8 +66,18 @@ export class SourceEngine {
       }
       if (!item.name) continue
       item.bookUrl = absoluteUrl(item.bookUrl, url)
+      if (!item.bookUrl) {
+        invalidLinks++
+        continue
+      }
       item.coverUrl = absoluteUrl(item.coverUrl, url)
       items.push(item)
+    }
+    if (invalidLinks) {
+      const reason = this.diagnostics.find((item) => item.field === 'ruleSearch.bookUrl')?.message
+      const error = new RuleError(rule.bookUrl, `找到 ${invalidLinks} 条书籍，但详情链接无效${reason ? `：${reason}` : ''}`)
+      this.log('ruleSearch.bookUrl', error, rule.bookUrl)
+      if (!items.length) throw error
     }
     return { url, items, diagnostics: [...this.diagnostics] }
   }
@@ -74,6 +86,8 @@ export class SourceEngine {
   async bookInfo(bookUrl) {
     this.diagnostics = []
     const rule = this.source.ruleBookInfo || {}
+    bookUrl = absoluteUrl(bookUrl)
+    if (!bookUrl) throw new RuleError(rule.tocUrl, '书源未提供有效的书籍详情链接')
     let html
     try {
       await this.limit()
@@ -88,7 +102,7 @@ export class SourceEngine {
     for (const field of ['name', 'author', 'kind', 'lastChapter', 'intro', 'coverUrl', 'tocUrl', 'wordCount']) {
       book[field] = this.field(html, rule[field], `ruleBookInfo.${field}`)
     }
-    book.tocUrl = absoluteUrl(book.tocUrl || bookUrl, bookUrl)
+    book.tocUrl = absoluteUrl(book.tocUrl, bookUrl) || bookUrl
     book.coverUrl = absoluteUrl(book.coverUrl, bookUrl)
     book.bookUrl = bookUrl
     book.sourceId = this.source.id
@@ -117,11 +131,20 @@ export class SourceEngine {
       this.log('ruleToc.chapterList', err, rule.chapterList)
       throw new Error(`目录规则执行失败：${err.message}`)
     }
-    elements.forEach((el, i) => {
-      const title = this.field(el, rule.chapterName || '@text', 'ruleToc.chapterName')
+    for (const el of elements) {
       const url = absoluteUrl(this.field(el, rule.chapterUrl || '@href', 'ruleToc.chapterUrl'), tocUrl)
-      if (title || url) chapters.push({ index: i, title: title || `第 ${i + 1} 章`, url })
-    })
+      if (!url) continue
+      const title = this.field(el, rule.chapterName || '@text', 'ruleToc.chapterName') ||
+        (el?.nodeType === 1 ? el.textContent.trim() : '')
+      const index = chapters.length
+      chapters.push({ index, title: title || `第 ${index + 1} 章`, url })
+    }
+    if (!chapters.length) {
+      const detail = this.diagnostics.at(-1)?.message
+      throw new RuleError(rule.chapterUrl || rule.chapterList, detail
+        ? `目录未提取到可用章节：${detail}`
+        : '目录规则未提取到有效的章节链接')
+    }
     return { chapters, diagnostics: [...this.diagnostics] }
   }
 
@@ -129,9 +152,6 @@ export class SourceEngine {
   async content(chapterUrl, { maxPages = 5 } = {}) {
     this.diagnostics = []
     const rule = this.source.ruleContent || {}
-    if (/@js\s*:/i.test(rule.content || '')) {
-      throw new Error('该书的正文规则使用 JavaScript，阅间不执行第三方脚本')
-    }
     let url = chapterUrl
     const parts = []
     const seen = new Set()
@@ -152,7 +172,7 @@ export class SourceEngine {
       }
       let raw = ''
       try {
-        raw = getString(html, rule.content || 'body', {})
+        raw = getString(html, rule.content || 'body')
       } catch (err) {
         this.log('ruleContent.content', err, rule.content)
         throw new Error(`正文规则执行失败：${err.message}`)
@@ -161,7 +181,7 @@ export class SourceEngine {
       if (!rule.nextContentUrl) break
       let next = ''
       try {
-        next = getString(html, rule.nextContentUrl, {})
+        next = getString(html, rule.nextContentUrl)
       } catch (err) {
         this.log('ruleContent.nextContentUrl', err, rule.nextContentUrl)
         break
@@ -176,7 +196,7 @@ export class SourceEngine {
   field(input, rule, fieldName) {
     if (!rule) return ''
     try {
-      return getString(input, rule, {})
+      return getString(input, rule)
     } catch (err) {
       this.log(fieldName, err, rule)
       return ''

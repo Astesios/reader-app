@@ -16,6 +16,7 @@ const state = {
   seen: new Set(),
   done: 0,
   failed: 0,
+  firstFailure: '',
   total: 0
 }
 
@@ -88,6 +89,7 @@ async function runSearch(view, keyword) {
   state.seen.clear()
   state.done = 0
   state.failed = 0
+  state.firstFailure = ''
   state.total = sources.length
 
   const body = view.querySelector('#search-body')
@@ -130,6 +132,7 @@ async function runSearch(view, keyword) {
         appendResults(list, source, res.items)
       } catch (err) {
         state.failed++
+        state.firstFailure ||= `${source.name}：${err.message}`
         console.warn(`[search] ${source.name}: ${err.message}`)
       } finally {
         state.done++
@@ -141,7 +144,15 @@ async function runSearch(view, keyword) {
   await Promise.all(workers)
   state.running = false
   updateStatus(statusText, statusBox, true)
-  if (!state.results.size) body.querySelector('#search-empty').hidden = false
+  if (!state.results.size) {
+    const empty = body.querySelector('#search-empty')
+    if (state.firstFailure) {
+      empty.querySelector('p').textContent = state.failed === state.total
+        ? state.firstFailure
+        : `部分书源失败，例如 ${state.firstFailure}`
+    }
+    empty.hidden = false
+  }
 }
 
 /** 每搜到一本就追加一行，不等全部完成 */
@@ -215,10 +226,12 @@ export async function addToShelf(source, item) {
     updatedAt: stamp,
     lastReadAt: stamp
   }
-  await saveBook(book)
-  await putChapters(
-    id,
-    toc.chapters.map((c) => ({ title: c.title, content: '', url: c.url, source: 'source' }))
-  )
+  await db.transaction('rw', db.books, db.chapters, async () => {
+    await saveBook(book)
+    await putChapters(
+      id,
+      toc.chapters.map((c) => ({ title: c.title, content: '', url: c.url, source: 'source' }))
+    )
+  })
   return book
 }

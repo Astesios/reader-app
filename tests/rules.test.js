@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { jsoupToCss, parseRule, applyReplace, jsonPath } from '../src/sources/rules.js'
+import { jsoupToCss, parseRule, applyReplace, jsonPath, getString, getElements, absoluteUrl } from '../src/sources/rules.js'
 
 describe('Jsoup 选择器转换', () => {
   it('class./id./tag. 前缀转 CSS', () => {
@@ -52,5 +52,43 @@ describe('JSONPath 子集', () => {
   })
   it('数组下标', () => {
     expect(jsonPath(data, '$.books[1].name')).toBe('二')
+  })
+})
+
+describe('内置书源规则组合', () => {
+  it('把书籍 ID 与固定地址拼接，缺失 ID 时保留空值', () => {
+    const rule = "$.id@js:'https://www.heiyan.com/book/'+result"
+    expect(getString({ id: 1234 }, rule)).toBe('https://www.heiyan.com/book/1234')
+    expect(getString({}, rule)).toBe('')
+  })
+
+  it('把既有的正文清洗写法转换为静态操作', () => {
+    const rule = String.raw`$.chapter.htmlContent<js>result.replace(/<.*?>/g,'').replace(/\r/g,'\n　　')</js>`
+    expect(getString({ chapter: { htmlContent: '<b>甲</b>\r乙' } }, rule)).toBe('甲\n　　乙')
+  })
+
+  it('拒绝包含网络或多条语句的脚本', () => {
+    expect(() => getString({ id: 1 }, '$.id@js:java.ajax(result)')).toThrow('JavaScript')
+    expect(() => getString({ id: 1 }, "$.id<js>'fixed'+result; doSomething()</js>")).toThrow('JavaScript')
+  })
+
+  it('识别省略前缀的 XPath，并保留属性轴', () => {
+    expect(parseRule('//@href')).toMatchObject({ kind: 'xpath', selector: '//@href' })
+    expect(parseRule('.//a/text()').kind).toBe('xpath')
+  })
+
+  it('支持结果交错及回退，不拆开带运算符的字段名', () => {
+    const rows = { a: [1, 3], b: [2, 4], 'x||y': '合并' }
+    expect(getElements(rows, '$.a[*]%%$.b[*]')).toEqual([1, 2, 3, 4])
+    expect(getString(rows, '$.missing || $["x||y"]')).toBe('合并')
+    expect(getString(rows, '$.a[0]&&$.b[0]')).toBe('1\n2')
+  })
+
+  it('仅保留可用于书源请求的绝对或相对链接', () => {
+    const base = 'https://books.example/search'
+    expect(absoluteUrl('/book/1', base)).toBe('https://books.example/book/1')
+    expect(absoluteUrl('javascript:alert(1)', base)).toBe('')
+    expect(absoluteUrl('https://user:pass@books.example')).toBe('')
+    expect(absoluteUrl('')).toBe('')
   })
 })

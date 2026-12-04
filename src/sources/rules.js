@@ -1,8 +1,11 @@
+import { hasUnsupportedScript, splitRuleTransform, transformRuleValue } from './ruleTransforms.js'
+
 /**
  * 书源规则引擎 —— 兼容「阅读」(Legado) 书源规则子集
  *
  * 规则语法（与 Legado AnalyzeRule 对齐）：
- *   默认      CSS 选择器（Jsoup 语法经转换后交给 querySelector）
+ *   默认      CSS 选择器（兼容常见 Jsoup 写法）
+ *   //、.//   XPath 选择器
  *   @css:     CSS 选择器
  *   @xpath:   XPath（document.evaluate）
  *   @json:    JSONPath（. 与 [] 的常用子集）
@@ -10,8 +13,8 @@
  *   ##       正则替换，形如 ##pattern##replacement
  *   后缀      @text @html @href @src @title @content
  *   索引      !0 !-1（列表取项）
- *   组合      && 取全部，|| 取第一个非空
- *   @js:      不执行（禁止第三方脚本），抛出 UnsupportedRuleError 并给出诊断
+ *   组合      && 取全部，|| 取第一个非空，%% 交错合并
+ *   脚本      已知的简单写法可转换为声明式操作，其余标记为不兼容
  */
 
 export class UnsupportedRuleError extends Error {
@@ -30,8 +33,6 @@ export class RuleError extends Error {
   }
 }
 
-const ATTRS = new Set(['text', 'html', 'href', 'src', 'title', 'content', 'ownText', 'outerHtml'])
-
 /** 把 Jsoup 风格选择器转换为 querySelector 可用的 CSS */
 export function jsoupToCss(selector) {
   let s = String(selector || '').trim()
@@ -41,8 +42,6 @@ export function jsoupToCss(selector) {
   s = s.replace(/(^|[\s>+~,(])id\./g, '$1#')
   // tag.div → div
   s = s.replace(/(^|[\s>+~,(])tag\./g, '$1')
-  // 去掉 Jsoup 的 :eq(n) 之类（交给索引处理）
-  s = s.replace(/:eq\((\d+)\)/g, '')
   return s
 }
 
@@ -50,7 +49,9 @@ export function jsoupToCss(selector) {
 export function parseRule(raw) {
   const rule = String(raw ?? '').trim()
   if (!rule) return { kind: 'none', selector: '', attr: null, replace: null, index: null }
-  let rest = rule
+  if (hasUnsupportedScript(rule)) return { kind: 'js', selector: rule, raw: rule }
+  const { selector: sourceSelector, transform } = splitRuleTransform(rule)
+  let rest = sourceSelector
   let replace = null
   const reMatch = /##([\s\S]*)$/.exec(rest)
   if (reMatch) {
@@ -72,15 +73,21 @@ export function parseRule(raw) {
   } else if (/^\$/.test(rest.trim())) {
     // Legado 里 JSON 规则常直接写 $.xxx / $..xxx，未标注 @json
     kind = 'json'
+  } else if (/^(?:\.?\/\/|\(\.?\/\/)/.test(rest.trim())) {
+    kind = 'xpath'
   }
   let attr = null
   const am = /@(text|html|href|src|title|content|ownText|outerHtml)\s*$/i.exec(rest)
-  if (am) {
+  if (am && (kind === 'css' || (kind === 'xpath' && rest[am.index - 1] !== '/'))) {
     attr = am[1]
     rest = rest.slice(0, am.index)
+  } else if (kind === 'css' && /^text$/i.test(rest)) {
+    attr = 'text'
+    rest = ''
   }
+  const steps = kind === 'css' ? parseJsoupSteps(rest) : null
   const selector = kind === 'css' ? jsoupToCss(rest) : rest.trim()
-  return { kind, selector, attr, replace, index, raw: rule }
+  return { kind, selector, attr, replace, index, steps, transform, raw: rule }
 }
 
 export function applyReplace(value, replace) {
@@ -95,28 +102,57 @@ export function applyReplace(value, replace) {
 
 /* ---------------- HTML ---------------- */
 function parseHtml(input) {
-  if (input instanceof DOMParser) return input
-  if (input && typeof input === 'object' && input.nodeType === 9) return input
+  if (input?.nodeType === 9 || input?.nodeType === 1) return input
   return new DOMParser().parseFromString(String(input || ''), 'text/html')
+}
+
+function parseJsoupSteps(selector) {
+  const stages = selector.trim().split(/\s*@\s*/)
+  const pattern = /^(?:(id|class|tag)\.([\w-]+)(?:\.(-?\d+))?|children)$/
+  if (!stages.every((stage) => pattern.test(stage))) return null
+  return stages.map((stage) => {
+    if (stage === 'children') return { selector: null, index: null }
+    const [, kind, name, position] = pattern.exec(stage)
+    const prefix = { id: '#', class: '.', tag: '' }[kind]
+    return { selector: prefix + name, index: position === undefined ? null : Number(position) }
+  })
+}
+
+function selectIndex(values, index) {
+  if (index == null) return values
+  const value = values[index < 0 ? values.length + index : index]
+  return value == null ? [] : [value]
 }
 
 function cssSelect(root, selector) {
   try {
-    return [...root.querySelectorAll(selector)]
+    const index = /:eq\((-?\d+)\)$/.exec(selector)
+    const css = index ? selector.slice(0, index.index) : selector
+    return selectIndex([...root.querySelectorAll(css)], index ? Number(index[1]) : null)
   } catch {
-    return []
+    throw new RuleError(selector, 'CSS 或 Jsoup 选择器语法暂不支持')
   }
+}
+
+function selectCss(root, rule) {
+  if (rule.steps) {
+    return rule.steps.reduce((nodes, step) => nodes.flatMap((node) =>
+      selectIndex(step.selector ? cssSelect(node, step.selector) : [...node.children], step.index)
+    ), [root])
+  }
+  return rule.selector ? cssSelect(root, rule.selector) : [root]
 }
 
 function xpathSelect(root, selector) {
   try {
     const doc = root.ownerDocument || root
-    const result = doc.evaluate(selector, root, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null)
+    const relative = root.nodeType === 1 ? selector.replace(/^(\(?)\/\//, '$1.//') : selector
+    const result = doc.evaluate(relative, root, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null)
     const list = []
     for (let i = 0; i < result.snapshotLength; i++) list.push(result.snapshotItem(i))
     return list
   } catch {
-    return []
+    throw new RuleError(selector, 'XPath 选择器无效')
   }
 }
 
@@ -235,100 +271,100 @@ function jsonSelect(data, path) {
 }
 
 /* ---------------- 求值 ---------------- */
-/**
- * @param {string|Document|object} input  HTML 字符串 / Document / JSON 对象
- * @param {string} rule 规则
- * @param {{baseUrl?:string}} ctx
- * @returns {string}
- */
-export function getString(input, rule, ctx = {}) {
-  const values = getList(input, rule, ctx)
-  if (!values.length) return ''
-  const v = values[0]
-  return typeof v === 'string' ? applyReplace(v, parseRule(rule).replace) : String(v ?? '')
+function combineRule(rule) {
+  // 替换文本、正则和脚本各自拥有语法，里面的运算符不能拆开。
+  if (/^\s*@regex|@js\s*:|<js\s*>/i.test(rule)) return null
+  let quote = ''
+  let depth = 0
+  let operator = ''
+  let start = 0
+  const parts = []
+  for (let i = 0; i < rule.length; i++) {
+    const char = rule[i]
+    if (char === '\\') { i++; continue }
+    if (quote) {
+      if (char === quote) quote = ''
+      continue
+    }
+    if (char === '"' || char === "'") { quote = char; continue }
+    if ('[({'.includes(char)) depth++
+    if ('])}'.includes(char)) depth--
+    if (depth !== 0) continue
+    const pair = rule.slice(i, i + 2)
+    if (pair === '##') break
+    if (!['&&', '||', '%%'].includes(pair)) continue
+    if (operator && pair !== operator) continue
+    operator = pair
+    parts.push(rule.slice(start, i).trim())
+    start = ++i + 1
+  }
+  if (!operator) return null
+  parts.push(rule.slice(start).trim())
+  return { operator, parts }
 }
 
-/** 返回字符串数组 */
-export function getList(input, rule, ctx = {}) {
-  const parsed = parseRule(rule)
-  if (parsed.kind === 'none') return []
-  if (parsed.kind === 'js') throw new UnsupportedRuleError(rule)
-
-  // && / || 组合
-  if (rule.includes('&&') || rule.includes('||')) {
-    const joiner = rule.includes('&&') ? '&&' : '||'
-    const parts = rule.split(joiner).map((s) => s.trim()).filter(Boolean)
-    const results = []
-    for (const part of parts) {
-      const vals = getList(input, part, ctx)
-      if (joiner === '&&') results.push(...vals)
-      else if (vals.length) return vals
+function evaluate(input, rule, keepNodes) {
+  const raw = String(rule ?? '')
+  const combined = combineRule(raw)
+  if (combined) {
+    const lists = []
+    for (const part of combined.parts) {
+      const values = evaluate(input, part, keepNodes)
+      if (combined.operator === '||' && values.length) return values
+      lists.push(values)
     }
-    return results
+    if (combined.operator !== '%%') return lists.flat()
+    const first = lists.find((values) => values.length) || []
+    return first.flatMap((_, i) => lists.flatMap((values) => i < values.length ? [values[i]] : []))
   }
 
-  let values = []
+  const parsed = parseRule(raw)
+  if (parsed.kind === 'none') return []
+  if (parsed.kind === 'js') throw new UnsupportedRuleError(raw)
+
+  let values
   if (parsed.kind === 'json') {
     values = jsonSelect(input, parsed.selector)
-  } else if (parsed.kind === 'xpath') {
-    const doc = parseHtml(input)
-    values = xpathSelect(doc, parsed.selector).map((n) => nodeValue(n, parsed.attr || 'text'))
   } else if (parsed.kind === 'regex') {
-    const text = typeof input === 'string' ? input : parseHtml(input).documentElement?.innerHTML || ''
-    values = regexSelect(text, parsed.selector).map((s) => (parsed.attr ? s : s))
+    const text = typeof input === 'string' ? input : input?.outerHTML || parseHtml(input).documentElement?.outerHTML || ''
+    values = regexSelect(text, parsed.selector)
   } else {
-    const doc = parseHtml(input)
-    const nodes = cssSelect(doc, jsoupToCss(parsed.selector))
-    values = nodes.map((n) => nodeValue(n, parsed.attr || 'text'))
+    const root = parseHtml(input)
+    values = parsed.kind === 'xpath' ? xpathSelect(root, parsed.selector) : selectCss(root, parsed)
   }
 
-  if (parsed.index != null) {
-    const i = parsed.index < 0 ? values.length + parsed.index : parsed.index
-    values = values[i] != null ? [values[i]] : []
-  }
-
-  return values
-    .map((v) => (typeof v === 'string' ? v.trim() : v))
-    .filter((v) => v !== '' && v != null)
-    .map((v) => (typeof v === 'string' ? applyReplace(v, parsed.replace) : v))
+  const selected = selectIndex(values, parsed.index)
+  if (keepNodes && !parsed.transform && !parsed.replace) return selected
+  return selected.map((value) => {
+    const result = value?.nodeType ? nodeValue(value, parsed.attr || 'text') : value
+    if (result == null || result === '') return ''
+    const replaced = typeof result === 'string' ? applyReplace(result.trim(), parsed.replace) : result
+    return parsed.transform ? transformRuleValue(replaced, parsed.transform) : replaced
+  }).filter((value) => value !== '' && value != null)
 }
 
-/** 取列表元素（保持节点，供字段规则相对求值） */
+export function getString(input, rule) {
+  const values = evaluate(input, rule, false)
+  const combined = combineRule(String(rule ?? ''))
+  if (combined?.operator === '&&' || combined?.operator === '%%') return values.join('\n')
+  return String(values[0] ?? '')
+}
+
+export function getList(input, rule) {
+  return evaluate(input, rule, false)
+}
+
 export function getElements(input, rule) {
-  const parsed = parseRule(rule)
-  if (parsed.kind === 'js') throw new UnsupportedRuleError(rule)
-  if (parsed.kind === 'json') {
-    return jsonSelect(input, parsed.selector)
-  }
-  const doc = parseHtml(input)
-  if (parsed.kind === 'xpath') {
-    const nodes = xpathSelect(doc, parsed.selector)
-    if (parsed.index != null) {
-      const i = parsed.index < 0 ? nodes.length + parsed.index : parsed.index
-      return nodes[i] ? [nodes[i]] : []
-    }
-    return nodes
-  }
-  let nodes
-  if (parsed.kind === 'regex') {
-    const text = typeof input === 'string' ? input : doc.documentElement?.innerHTML || ''
-    nodes = regexSelect(text, parsed.selector)
-  } else {
-    nodes = cssSelect(doc, jsoupToCss(parsed.selector))
-  }
-  if (parsed.index != null) {
-    const i = parsed.index < 0 ? nodes.length + parsed.index : parsed.index
-    return nodes[i] ? [nodes[i]] : []
-  }
-  return nodes
+  return evaluate(input, rule, true)
 }
 
-/** 把相对 URL 转为绝对 URL */
+/** 只接受可用于书源请求的 HTTP(S) 地址。 */
 export function absoluteUrl(url, base) {
-  if (!url) return ''
+  if (typeof url !== 'string' || !url.trim()) return ''
   try {
-    return new URL(url, base || location.href).href
+    const result = new URL(url.trim(), base)
+    return ['http:', 'https:'].includes(result.protocol) && !result.username && !result.password ? result.href : ''
   } catch {
-    return url
+    return ''
   }
 }

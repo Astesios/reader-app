@@ -105,6 +105,18 @@ describe('PWA 书源请求', () => {
     ])
   })
 
+  it('搜索结果的详情链接缺失时不会生成可加入书架的条目', async () => {
+    const fetch = vi.fn(async () => Response.json({ items: [{ name: '测试书' }] }))
+    vi.stubGlobal('fetch', fetch)
+    const engine = new SourceEngine({
+      url: `https://${site}`,
+      searchUrl: '/search?q={{key}}',
+      ruleSearch: { bookList: '$.items[*]', name: '$.name', bookUrl: '$.missing' }
+    })
+    await expect(engine.search('测试')).rejects.toThrow('详情链接无效')
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
   it('请求规则需要脚本时在发请求前报告错误', async () => {
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
