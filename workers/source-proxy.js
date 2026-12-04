@@ -1,8 +1,12 @@
 /** 阅间书源下载与在线请求代理。部署说明见 docs/worker代理.md。 */
-const DOWNLOAD_HOST = 'www.yckceo.com'
-const DOWNLOAD_PATHS = ['/yuedu/shuyuan/json/', '/yuedu/shuyuans/json/']
+const DOWNLOAD_PATHS = new Map([
+  ['www.yckceo.com', ['/yuedu/shuyuan/json/', '/yuedu/shuyuans/json/']],
+  ['raw.githubusercontent.com', ['/']],
+  ['cdn.jsdelivr.net', ['/gh/']]
+])
 const ALLOWED_ORIGIN = 'https://astesios.github.io'
 const MAX_BYTES = 3 * 1024 * 1024
+const MAX_DOWNLOAD_BYTES = 12 * 1024 * 1024
 const MAX_REQUEST_BYTES = 64 * 1024
 const TIMEOUT_MS = 12000
 const USER_AGENT = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15'
@@ -30,11 +34,8 @@ export default {
       if (runtime) return await forwardSource(request, env, headers)
 
       const target = parseTarget(endpoint.searchParams.get('url'))
-      if (target.protocol !== 'https:' || target.hostname !== DOWNLOAD_HOST ||
-          !DOWNLOAD_PATHS.some((prefix) => target.pathname.startsWith(prefix))) {
-        throw new ProxyError(403, 'Download URL not allowed')
-      }
-      return await forward(target, { headers: { Accept: 'application/json,text/plain' } }, headers)
+      if (!isDownloadUrl(target)) throw new ProxyError(403, 'Download URL not allowed')
+      return await forward(target, { headers: { Accept: 'application/json,text/plain' } }, headers, isDownloadUrl, MAX_DOWNLOAD_BYTES)
     } catch (error) {
       const known = error instanceof ProxyError
       const status = known ? error.status : error.name === 'AbortError' ? 504 : 502
@@ -50,6 +51,11 @@ export default {
       })
     }
   }
+}
+
+function isDownloadUrl(url) {
+  return url.protocol === 'https:' &&
+    Boolean(DOWNLOAD_PATHS.get(url.hostname)?.some((prefix) => url.pathname.startsWith(prefix)))
 }
 
 function sourceHosts(env) {
@@ -84,10 +90,10 @@ async function forwardSource(request, env, headers) {
     throw new ProxyError(400, 'Invalid upstream headers')
   }
 
-  return forward(target, { method, body: payload.body, headers: upstreamHeaders }, headers, hosts)
+  return forward(target, { method, body: payload.body, headers: upstreamHeaders }, headers, (url) => hosts.has(url.hostname))
 }
 
-async function forward(target, options, corsHeaders, allowedHosts) {
+async function forward(target, options, corsHeaders, allowsRedirect, maxBytes = MAX_BYTES) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
   try {
@@ -99,7 +105,7 @@ async function forward(target, options, corsHeaders, allowedHosts) {
       const response = await fetch(target.href, { method, body, headers, signal: controller.signal, redirect: 'manual' })
       if (!REDIRECTS.has(response.status)) {
         const hasBody = ![204, 205, 304].includes(response.status)
-        const data = hasBody ? await readLimited(response, MAX_BYTES) : null
+        const data = hasBody ? await readLimited(response, maxBytes) : null
         return new Response(data, {
           status: response.status,
           headers: {
@@ -115,9 +121,9 @@ async function forward(target, options, corsHeaders, allowedHosts) {
 
       await response.body?.cancel()
       const location = response.headers.get('location')
-      if (!allowedHosts || !location || redirects === 3) throw new ProxyError(502, 'Upstream redirect refused')
+      if (!location || redirects === 3) throw new ProxyError(502, 'Upstream redirect refused')
       const next = parseTarget(location, target)
-      if (!allowedHosts.has(next.hostname) || (method === 'POST' && next.origin !== target.origin)) {
+      if (!allowsRedirect(next) || (method === 'POST' && next.origin !== target.origin)) {
         throw new ProxyError(403, 'Redirect target not allowed')
       }
       if (method === 'POST' && [301, 302, 303].includes(response.status)) {

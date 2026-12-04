@@ -1,4 +1,5 @@
 import { db } from './db.js'
+import { reconcileSources } from '../sources/sourceRecords.js'
 
 const now = () => Date.now()
 
@@ -158,10 +159,23 @@ export async function listSources() {
   return db.sources.orderBy('updatedAt').reverse().toArray()
 }
 
-export async function saveSource(source) {
-  const row = { ...source, updatedAt: now() }
-  await db.sources.put(row)
-  return row
+export async function mergeSources(sources = [], { overwrite = true } = {}) {
+  return db.transaction('rw', db.sources, db.books, db.subscriptionCache, async () => {
+    const result = reconcileSources(await db.sources.toArray(), sources, { stamp: now(), overwrite })
+    if (result.duplicates.size) {
+      const oldIds = [...result.duplicates.keys()]
+      await db.books.where('sourceId').anyOf(oldIds).modify((book) => {
+        book.sourceId = result.duplicates.get(book.sourceId)
+      })
+      await db.subscriptionCache.toCollection().modify((cached) => {
+        if (!Array.isArray(cached.sourceIds) || !cached.sourceIds.some((id) => result.duplicates.has(id))) return false
+        cached.sourceIds = [...new Set(cached.sourceIds.map((id) => result.duplicates.get(id) || id))]
+      })
+      await db.sources.bulkDelete(oldIds)
+    }
+    if (result.rows.length) await db.sources.bulkPut(result.rows)
+    return result
+  })
 }
 
 export async function deleteSource(id) {

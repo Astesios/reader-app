@@ -1,14 +1,17 @@
 import { getSettings } from '../storage/repo.js'
-import { fetchText } from './fetcher.js'
+import { FetchError, fetchText } from './fetcher.js'
 
 /** 下载书源 JSON 优先直连，无法读取时再使用已配置的代理。 */
 export async function fetchSourceText(target) {
-  const options = { timeout: 20000, retries: 0 }
+  const options = { timeout: 9000, retries: 0 }
   try {
+    if (globalThis.location?.protocol === 'https:' && new URL(target).protocol === 'http:') {
+      throw new FetchError('cors', 'HTTPS 页面无法直连此 HTTP 下载地址', target)
+    }
     return await fetchText(target, options)
   } catch (error) {
     let hint = error.message
-    if (error.kind === 'cors') {
+    if (error.kind === 'cors' || error.kind === 'timeout') {
       const settings = await getSettings()
       const proxy = String(settings.proxyUrl || '').trim()
       const key = String(settings.proxyKey || '').trim()
@@ -18,7 +21,7 @@ export async function fetchSourceText(target) {
           const url = new URL(proxy)
           if (url.protocol !== 'https:' || url.username || url.password) throw new Error('代理必须使用 HTTPS 地址')
           url.searchParams.set('url', target)
-          return await fetchText(url.href, { ...options, headers: { Authorization: `Bearer ${key}` } })
+          return await fetchText(url.href, { ...options, timeout: 16000, headers: { Authorization: `Bearer ${key}` } })
         } catch (proxyError) {
           hint = `代理也未能读取：${proxyError.message}。可检查「我的 → 下载代理」。`
         }

@@ -8,7 +8,8 @@ import { icon } from './icons.js'
  * 取景界面遵循 Apple 的「暗角聚焦 + 四角标记 + 匀速扫描线」：
  * 只动 transform/opacity；关闭按钮按压即时反馈。
  */
-export async function scanQrCode({ container } = {}) {
+export async function scanQrCode({ container, signal } = {}) {
+  if (signal?.aborted) return null
   if (!navigator.mediaDevices?.getUserMedia) {
     throw new Error('当前浏览器不支持相机扫码，可改用相册图片识别')
   }
@@ -16,6 +17,10 @@ export async function scanQrCode({ container } = {}) {
     video: { facingMode: 'environment' },
     audio: false
   })
+  if (signal?.aborted) {
+    stream.getTracks().forEach((track) => track.stop())
+    return null
+  }
   const wrapper = container || document.createElement('div')
   wrapper.innerHTML = `
     <div class="scanner" data-scanning="true">
@@ -31,68 +36,94 @@ export async function scanQrCode({ container } = {}) {
     </div>
   `
   const video = wrapper.querySelector('.scanner-video')
+  video.muted = true
   video.srcObject = stream
 
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     let stopped = false
-    let raf = 0
+    let frame = 0
+    let lastFrame = -Infinity
     const canvas = document.createElement('canvas')
-    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    const context = canvas.getContext('2d', { willReadFrequently: true })
+    const button = wrapper.querySelector('[data-act="cancel"]')
 
-    const stop = () => {
+    const finish = (value, error) => {
+      if (stopped) return
       stopped = true
-      cancelAnimationFrame(raf)
-      stream.getTracks().forEach((t) => t.stop())
+      cancelAnimationFrame(frame)
+      stream.getTracks().forEach((track) => track.stop())
       video.srcObject = null
       wrapper.querySelector('.scanner')?.setAttribute('data-scanning', 'false')
+      button.removeEventListener('click', cancel)
+      window.removeEventListener('pagehide', cancel)
+      signal?.removeEventListener('abort', cancel)
+      if (error) reject(error)
+      else resolve(value)
     }
-    wrapper.querySelector('[data-act="cancel"]').addEventListener('click', () => {
-      stop()
-      resolve(null)
-    })
+    const cancel = () => finish(null)
 
-    const tick = () => {
+    const tick = (time) => {
       if (stopped) return
-      if (video.readyState >= 2) {
-        const w = video.videoWidth
-        const h = video.videoHeight
-        if (w && h) {
-          canvas.width = w
-          canvas.height = h
-          ctx.drawImage(video, 0, 0, w, h)
-          const data = ctx.getImageData(0, 0, w, h)
-          const code = jsQR(data.data, w, h, { inversionAttempts: 'dontInvert' })
-          if (code?.data) {
-            stop()
-            resolve(code.data)
-            return
-          }
+      try {
+        if (time - lastFrame >= 95 && video.readyState >= 2 && video.videoWidth && video.videoHeight) {
+          lastFrame = time
+          const text = decodeFrame(video, canvas, context, video.videoWidth, video.videoHeight, 960)
+          if (text) return finish(text)
         }
+        frame = requestAnimationFrame(tick)
+      } catch (error) {
+        finish(null, error)
       }
-      raf = requestAnimationFrame(tick)
     }
-    raf = requestAnimationFrame(tick)
 
-    // 页面被关闭或跳转时释放摄像头
-    window.addEventListener(
-      'pagehide',
-      () => {
-        if (!stopped) stop()
-      },
-      { once: true }
-    )
+    button.addEventListener('click', cancel)
+    window.addEventListener('pagehide', cancel)
+    signal?.addEventListener('abort', cancel, { once: true })
+    if (signal?.aborted) return cancel()
+    frame = requestAnimationFrame(tick)
+    video.play().catch((error) => finish(null, error))
   })
 }
 
-/** 从图片文件识别二维码 */
+function decodeFrame(image, canvas, context, width, height, limit) {
+  if (!context) throw new Error('当前浏览器无法读取二维码图像')
+  const scale = Math.min(1, limit / Math.max(width, height))
+  const w = Math.max(1, Math.round(width * scale))
+  const h = Math.max(1, Math.round(height * scale))
+  if (canvas.width !== w) canvas.width = w
+  if (canvas.height !== h) canvas.height = h
+  context.drawImage(image, 0, 0, w, h)
+  const { data } = context.getImageData(0, 0, w, h)
+  return jsQR(data, w, h, { inversionAttempts: 'attemptBoth' })?.data || null
+}
+
+/** 从图片文件识别二维码，兼容没有 createImageBitmap 的 Safari。 */
 export async function decodeQrFromImage(file) {
-  const bitmap = await createImageBitmap(file)
   const canvas = document.createElement('canvas')
-  canvas.width = bitmap.width
-  canvas.height = bitmap.height
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })
-  ctx.drawImage(bitmap, 0, 0)
-  const data = ctx.getImageData(0, 0, canvas.width, canvas.height)
-  const code = jsQR(data.data, canvas.width, canvas.height)
-  return code?.data || null
+  const context = canvas.getContext('2d', { willReadFrequently: true })
+  let bitmap
+  try {
+    bitmap = await globalThis.createImageBitmap?.(file)
+  } catch {
+    // 由 HTMLImageElement 尝试浏览器自己的图像解码路径。
+  }
+  if (bitmap) {
+    try {
+      return decodeFrame(bitmap, canvas, context, bitmap.width, bitmap.height, 2000)
+    } finally {
+      bitmap.close()
+    }
+  }
+  const url = URL.createObjectURL(file)
+  try {
+    const image = new Image()
+    await new Promise((resolve, reject) => {
+      image.onload = resolve
+      image.onerror = () => reject(new Error('无法读取选中的图片'))
+      image.src = url
+    })
+    return decodeFrame(image, canvas, context, image.naturalWidth, image.naturalHeight, 2000)
+  } finally {
+    URL.revokeObjectURL(url)
+  }
 }

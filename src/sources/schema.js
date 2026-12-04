@@ -47,7 +47,7 @@ export function parseBookSources(raw) {
   if (Array.isArray(data)) return data.map(normalizeSource)
   if (data && Array.isArray(data.bookSources)) return data.bookSources.map(normalizeSource)
   if (data && Array.isArray(data.data)) return data.data.map(normalizeSource)
-  if (data && data.bookSourceUrl) return [normalizeSource(data)]
+  if (data && (data.bookSourceUrl || data.url)) return [normalizeSource(data)]
   throw new Error('未识别的书源格式（需要 Legado 书源 JSON）')
 }
 
@@ -67,10 +67,10 @@ export function normalizeSource(raw, index = 0) {
     id,
     name: name || url,
     url,
-    type: Number(raw.bookSourceType ?? 0),
+    type: Number(raw.bookSourceType ?? raw.type ?? 0),
     group: groups,
     enabled: raw.enabled !== false,
-    comment: raw.bookSourceComment || '',
+    comment: raw.bookSourceComment ?? raw.comment ?? '',
     header,
     searchUrl: raw.searchUrl || '',
     exploreUrl: raw.exploreUrl || '',

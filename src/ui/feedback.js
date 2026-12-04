@@ -22,10 +22,10 @@ export function toast(message, duration = 2200) {
 
 /**
  * 底部弹层。
- * @param {{title:string, subtitle?:string, body:string|HTMLElement, onMount?:(root:HTMLElement, close:()=>void)=>void, dismissible?:boolean}} opts
+ * @param {{title:string, subtitle?:string, body:string|HTMLElement, onClose?:()=>void, onMount?:(root:HTMLElement, close:()=>void)=>void, dismissible?:boolean}} opts
  */
 export function openSheet(opts) {
-  const { title, subtitle = '', body = '', onMount, dismissible = true } = opts
+  const { title, subtitle = '', body = '', onMount, onClose, dismissible = true } = opts
   const backdrop = document.createElement('div')
   backdrop.className = 'backdrop'
   backdrop.dataset.open = 'false'
@@ -44,7 +44,11 @@ export function openSheet(opts) {
   document.body.append(backdrop, sheet)
   document.documentElement.style.overflow = 'hidden'
 
+  let closed = false
   const close = () => {
+    if (closed) return
+    closed = true
+    onClose?.()
     backdrop.dataset.open = 'false'
     sheet.dataset.open = 'false'
     document.documentElement.style.overflow = ''
@@ -61,6 +65,7 @@ export function openSheet(opts) {
   backdrop.addEventListener('click', () => dismissible && close())
 
   requestAnimationFrame(() => {
+    if (closed) return
     backdrop.dataset.open = 'true'
     sheet.dataset.open = 'true'
   })
@@ -103,6 +108,10 @@ export function pickFile({ accept = '*/*', multiple = false } = {}) {
       const files = [...(input.files || [])]
       input.remove()
       resolve(files)
+    })
+    input.addEventListener('cancel', () => {
+      input.remove()
+      resolve([])
     })
     input.click()
   })

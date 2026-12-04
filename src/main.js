@@ -4,7 +4,7 @@ import './styles/components.css'
 import './styles/pages.css'
 import './styles/reader.css'
 
-import { db } from './storage/db.js'
+import { mergeSources } from './storage/repo.js'
 import { purgeDemoData } from './data/purgeDemo.js'
 import { parseHash, startRouter, navigate, currentPath } from './app/router.js'
 import { renderTabbar, bindTabbar } from './ui/tabbar.js'
@@ -93,6 +93,8 @@ async function render() {
 }
 
 async function boot() {
+  // 先排入一次只修改重复书源的事务，再读取页面数据。
+  const preparedSources = mergeSources().catch((err) => console.warn('书源整理失败', err))
   // 先渲染骨架，避免首屏等待数据库造成白屏
   startRouter(render)
   registerServiceWorker()
@@ -107,7 +109,7 @@ async function boot() {
     .catch((err) => console.warn('清理示例数据失败', err))
 
   // 首次启动导入默认书源（后台执行，不阻塞首屏）
-  seedDefaultSources()
+  preparedSources.then(() => seedDefaultSources())
     .then((result) => {
       if (result.seeded) {
         toast(`已导入 ${result.seeded} 个默认书源`)

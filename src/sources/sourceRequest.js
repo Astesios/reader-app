@@ -1,11 +1,12 @@
 import { getSettings } from '../storage/repo.js'
-import { FetchError, fetchTextResponse } from './fetcher.js'
+import { assertRequestActive, FetchError, fetchTextResponse } from './fetcher.js'
 
 const HOSTS_TTL_MS = 10 * 60 * 1000
 let hostCache
 
 /** 普通 HTTPS 请求优先直连。跨域 POST 仅对代理允许的站点直接走 Worker。 */
 export async function requestSource(target, options = {}) {
+  assertRequestActive(options.signal)
   const url = new URL(target)
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     throw new FetchError('url', '书源地址必须使用 HTTP 或 HTTPS', target)
@@ -20,6 +21,7 @@ export async function requestSource(target, options = {}) {
       if (mixedContent) throw error
       return null
     })
+    assertRequestActive(options.signal)
     if (proxy) return requestViaWorker(url, direct, proxy)
     if (mixedContent) throw new FetchError('proxy', 'HTTP 书源需要配置允许该域名的代理', target)
   }
@@ -27,8 +29,10 @@ export async function requestSource(target, options = {}) {
   try {
     return await fetchTextResponse(url.href, direct)
   } catch (error) {
+    assertRequestActive(options.signal)
     if (error.kind !== 'cors' || options.method === 'POST') throw error
     const proxy = await findProxy(url)
+    assertRequestActive(options.signal)
     if (!proxy) throw error
     return requestViaWorker(url, direct, proxy)
   }
@@ -78,6 +82,7 @@ async function requestViaWorker(target, options, proxy) {
     timeout: 15000,
     retries: 0,
     encoding: options.encoding,
+    signal: options.signal,
     headers: { Authorization: `Bearer ${proxy.key}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       url: target.href,

@@ -92,3 +92,18 @@ describe('内置书源规则组合', () => {
     expect(absoluteUrl('')).toBe('')
   })
 })
+
+describe('目录规则', () => {
+  it('把裸 href 及 data-url 解析为节点属性', () => {
+    expect(parseRule('href')).toMatchObject({ kind: 'css', selector: '', attr: 'href' })
+    expect(parseRule('a@data-url')).toMatchObject({ selector: 'a', attr: 'data-url' })
+    expect(parseRule('id.list-chapterAll@dl@dd').steps.map((step) => step.selector))
+      .toEqual(['#list-chapterAll', 'dl', 'dd'])
+  })
+
+  it('从 JSON 章节条目读取省略 JSONPath 前缀的字段', () => {
+    expect(getString({ href: '/book/1', title: '第一章' }, 'href')).toBe('/book/1')
+    expect(getString({ url: '/book/2', name: '第二章' }, 'url')).toBe('/book/2')
+    expect(getString({ title: '第一章' }, 'title')).toBe('第一章')
+  })
+})

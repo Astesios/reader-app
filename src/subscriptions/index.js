@@ -1,11 +1,11 @@
 import { db } from '../storage/db.js'
 import { parseBookSources, hashId } from '../sources/schema.js'
 import { fetchSourceText } from '../sources/proxyFetch.js'
-import { saveSource, now } from '../storage/repo.js'
+import { mergeSources, now } from '../storage/repo.js'
 
 /**
  * 订阅：一个 URL 指向 Legado 书源合集 JSON。
- * 纯前端直连，因此订阅地址必须允许跨域（例如 GitHub raw）。
+ * 优先直接下载，必要时用已经配置的代理。
  */
 export async function addSubscription(url, name = '') {
   const text = await fetchSourceText(url)
@@ -13,25 +13,14 @@ export async function addSubscription(url, name = '') {
   if (!sources.length) throw new Error('订阅内容里没有书源')
   const id = hashId(`sub:${url}`)
   const stamp = now()
-  for (const source of sources) {
-    await saveSource(source)
-  }
-  await db.subscriptions.put({
-    id,
-    url,
-    name: name || new URL(url).host,
-    count: sources.length,
-    lastFetchedAt: stamp,
-    status: 'ok'
+  return db.transaction('rw', db.sources, db.books, db.subscriptions, db.subscriptionCache, async () => {
+    const { ids } = await mergeSources(sources)
+    await db.subscriptions.put({
+      id, url, name: name || new URL(url).host, count: ids.length, lastFetchedAt: stamp, status: 'ok'
+    })
+    await db.subscriptionCache.put({ id, url, count: ids.length, sourceIds: ids, updatedAt: stamp })
+    return { id, count: ids.length }
   })
-  await db.subscriptionCache.put({
-    id,
-    url,
-    count: sources.length,
-    sourceIds: sources.map((s) => s.id),
-    updatedAt: stamp
-  })
-  return { id, count: sources.length }
 }
 
 export async function refreshSubscription(sub) {

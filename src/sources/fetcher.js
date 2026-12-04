@@ -24,13 +24,17 @@ export async function fetchTextResponse(url, options = {}) {
     retries = 1,
     encoding = null,
     method = 'GET',
-    body = null
+    body = null,
+    signal
   } = options
 
   let lastError = null
   for (let attempt = 0; attempt <= retries; attempt++) {
+    assertRequestActive(signal)
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), timeout)
+    const cancel = () => controller.abort()
+    signal?.addEventListener('abort', cancel, { once: true })
+    const timer = setTimeout(cancel, timeout)
     try {
       const res = await fetch(url, {
         method,
@@ -48,11 +52,13 @@ export async function fetchTextResponse(url, options = {}) {
         throw new FetchError(proxyError ? 'proxy' : 'http', proxyError || `站点返回 HTTP ${res.status}`, url)
       }
       const buffer = await res.arrayBuffer()
+      assertRequestActive(signal)
       const head = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 4096))
       const charset = encoding || charsetOf(res.headers.get('content-type')) || sniffCharset(new TextDecoder().decode(head))
       const text = decodeBuffer(buffer, charset)
       return { text, url: res.url || url, headers: res.headers }
     } catch (err) {
+      assertRequestActive(signal)
       lastError = err
       if (err.name === 'AbortError') {
         lastError = new FetchError('timeout', '请求超时', url)
@@ -68,10 +74,15 @@ export async function fetchTextResponse(url, options = {}) {
       }
     } finally {
       clearTimeout(timer)
+      signal?.removeEventListener('abort', cancel)
     }
     if (attempt < retries) await sleep(400 * (attempt + 1))
   }
   throw lastError
+}
+
+export function assertRequestActive(signal) {
+  if (signal?.aborted) throw signal.reason || new DOMException('请求已取消', 'AbortError')
 }
 
 function charsetOf(contentType) {

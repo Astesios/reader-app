@@ -77,17 +77,24 @@ export function parseRule(raw) {
     kind = 'xpath'
   }
   let attr = null
-  const am = /@(text|html|href|src|title|content|ownText|outerHtml)\s*$/i.exec(rest)
+  const am = /@(text|html|href|src|title|content|ownText|outerHtml|data-[\w-]+)\s*$/i.exec(rest)
   if (am && (kind === 'css' || (kind === 'xpath' && rest[am.index - 1] !== '/'))) {
-    attr = am[1]
+    attr = normalizeAttribute(am[1])
     rest = rest.slice(0, am.index)
-  } else if (kind === 'css' && /^text$/i.test(rest)) {
-    attr = 'text'
+  } else if (kind === 'css' && /^(text|html|href|src|ownText|outerHtml|data-[\w-]+)$/i.test(rest.trim())) {
+    attr = normalizeAttribute(rest.trim())
     rest = ''
   }
   const steps = kind === 'css' ? parseJsoupSteps(rest) : null
   const selector = kind === 'css' ? jsoupToCss(rest) : rest.trim()
   return { kind, selector, attr, replace, index, steps, transform, raw: rule }
+}
+
+function normalizeAttribute(attribute) {
+  const key = attribute.toLowerCase()
+  if (key === 'owntext') return 'ownText'
+  if (key === 'outerhtml') return 'outerHtml'
+  return key
 }
 
 export function applyReplace(value, replace) {
@@ -108,14 +115,21 @@ function parseHtml(input) {
 
 function parseJsoupSteps(selector) {
   const stages = selector.trim().split(/\s*@\s*/)
-  const pattern = /^(?:(id|class|tag)\.([\w-]+)(?:\.(-?\d+))?|children)$/
-  if (!stages.every((stage) => pattern.test(stage))) return null
-  return stages.map((stage) => {
-    if (stage === 'children') return { selector: null, index: null }
-    const [, kind, name, position] = pattern.exec(stage)
-    const prefix = { id: '#', class: '.', tag: '' }[kind]
-    return { selector: prefix + name, index: position === undefined ? null : Number(position) }
-  })
+  const pattern = /^(?:(id|class|tag)\.)?([a-z_][\w-]*)(?:\.(-?\d+))?$/i
+  const steps = []
+  for (const stage of stages) {
+    if (stage === 'children') {
+      steps.push({ selector: null, index: null })
+      continue
+    }
+    const match = pattern.exec(stage)
+    if (!match) return null
+    const [, kind, name, position] = match
+    if (stages.length === 1 && !kind && position === undefined) return null
+    const prefix = kind === 'id' ? '#' : kind === 'class' ? '.' : ''
+    steps.push({ selector: prefix + name, index: position === undefined ? null : Number(position) })
+  }
+  return steps
 }
 
 function selectIndex(values, index) {
@@ -128,10 +142,31 @@ function cssSelect(root, selector) {
   try {
     const index = /:eq\((-?\d+)\)$/.exec(selector)
     const css = index ? selector.slice(0, index.index) : selector
-    return selectIndex([...root.querySelectorAll(css)], index ? Number(index[1]) : null)
+    return selectIndex(selectCssByText(root, css), index ? Number(index[1]) : null)
   } catch {
     throw new RuleError(selector, 'CSS 或 Jsoup 选择器语法暂不支持')
   }
+}
+
+/** Jsoup 的 :contains() 可用于定位章节列表前的标题节点。 */
+function selectCssByText(root, selector) {
+  const text = /:contains\(\s*(?:"([^"]*)"|'([^']*)'|([^()]*))\s*\)/i.exec(selector)
+  if (!text) return [...root.querySelectorAll(selector)]
+  const before = selector.slice(0, text.index).trim() || '*'
+  const after = selector.slice(text.index + text[0].length)
+  const expected = (text[1] ?? text[2] ?? text[3]).trim().toLowerCase()
+  const anchors = [...root.querySelectorAll(before)].filter((element) =>
+    (element.textContent || '').toLowerCase().includes(expected)
+  )
+  if (!after.trim()) return anchors
+  const result = new Set()
+  for (const anchor of anchors) {
+    const parent = anchor.parentElement
+    if (!parent) continue
+    const sibling = Array.from(parent.children).indexOf(anchor) + 1
+    for (const node of parent.querySelectorAll(`:scope > :nth-child(${sibling})${after}`)) result.add(node)
+  }
+  return [...result]
 }
 
 function selectCss(root, rule) {
@@ -328,6 +363,10 @@ function evaluate(input, rule, keepNodes) {
   } else if (parsed.kind === 'regex') {
     const text = typeof input === 'string' ? input : input?.outerHTML || parseHtml(input).documentElement?.outerHTML || ''
     values = regexSelect(text, parsed.selector)
+  } else if (parsed.kind === 'css' && input && typeof input === 'object' && !input.nodeType &&
+      !parsed.steps && /^[\w$-]+$/.test(parsed.attr || parsed.selector) &&
+      Object.hasOwn(input, parsed.attr || parsed.selector)) {
+    values = [input[parsed.attr || parsed.selector]]
   } else {
     const root = parseHtml(input)
     values = parsed.kind === 'xpath' ? xpathSelect(root, parsed.selector) : selectCss(root, parsed)

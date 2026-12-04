@@ -1,6 +1,6 @@
 import JSZip from 'jszip'
 import { db } from './db.js'
-import { getSettings, setSettings } from './repo.js'
+import { getSettings, mergeSources, setSettings } from './repo.js'
 
 export const BACKUP_VERSION = 1
 
@@ -149,6 +149,7 @@ export async function restoreBackup(file) {
       await db.table(table).clear()
       if (rows.length) await db.table(table).bulkPut(rows)
     }
+    if (Array.isArray(data.sources)) await mergeSources()
   })
   return { books: data.books?.length || 0, sources: data.sources?.length || 0 }
 }

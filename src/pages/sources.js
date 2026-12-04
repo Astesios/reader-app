@@ -2,9 +2,10 @@ import { icon } from '../ui/icons.js'
 import { esc, fmtPercent } from '../ui/dom.js'
 import { toast, openSheet, pickFile } from '../ui/feedback.js'
 import { navigate } from '../app/router.js'
-import { listSources, saveSource, deleteSource, now, setSettings } from '../storage/repo.js'
+import { listSources, mergeSources, deleteSource, now, setSettings } from '../storage/repo.js'
 import { parseBookSources, validateSource, findJsRules } from '../sources/schema.js'
 import { SourceEngine } from '../sources/engine.js'
+import { classifySourceInput } from '../sources/importInput.js'
 import { db } from '../storage/db.js'
 
 let selectedSourceId = null
@@ -35,13 +36,13 @@ export function renderSourcesShell() {
 }
 
 export async function mountSources(root, params = {}) {
-  await paintSources(root)
-  await paintSubscriptions(root)
   root.querySelector('#source-add').addEventListener('click', () => openImportSheet(root))
   root.querySelector('#source-scan').addEventListener('click', () => openScanSheet(root))
   const filter = root.querySelector('#source-filter')
   filter.addEventListener('input', () => paintSources(root, filter.value.trim()))
   if (params.import === 'qrcode') openScanSheet(root)
+  await paintSources(root)
+  await paintSubscriptions(root)
 }
 
 async function paintSources(root, keyword = '') {
@@ -197,43 +198,43 @@ function openImportSheet(root) {
   })
 }
 
-/** 按内容类型导入：JSON 文本 / yuedu:// JSON / http(s) 链接 */
-async function importText(raw, root) {
-  let text = String(raw || '').trim()
-  if (!text) throw new Error('内容为空')
+function importSummary(result) {
+  const parts = []
+  if (result.added) parts.push(`新增 ${result.added} 个书源`)
+  if (result.updated) parts.push(`更新 ${result.updated} 个`)
+  if (result.skipped) parts.push(`跳过 ${result.skipped} 个重复项`)
+  return parts.join('，')
+}
 
-  if (/^https?:\/\//i.test(text)) {
+async function importText(raw, root, { notify = true } = {}) {
+  const input = classifySourceInput(raw)
+  let text = input.text
+  if (input.url) {
     const { fetchSourceText } = await import('../sources/proxyFetch.js')
-    text = await fetchSourceText(text)
-  } else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text) && !/^yuedu:\/\//i.test(text)) {
-    throw new Error(
-      `二维码里是「${text.slice(0, 48)}」形式的链接，不是书源 JSON。请在浏览器打开该链接，下载 JSON 后用「导入 JSON 文件」添加。`
-    )
+    text = await fetchSourceText(input.url)
   }
 
-  const sources = parseBookSources(text)
-  let ok = 0
+  let sources
+  try {
+    sources = parseBookSources(text)
+  } catch (error) {
+    if (input.url) error.sourceUrl = input.url
+    throw error
+  }
+
   const warnings = []
-  for (const source of sources) {
-    const issues = validateSource(source)
-    const blocking = issues.filter((i) => !i.includes('JavaScript'))
-    if (blocking.length && !source.ruleSearch?.bookList) {
-      warnings.push(`「${source.name}」缺少必要规则，已跳过`)
-      continue
-    }
-    if (/^\s*@js\s*:/i.test(source.searchUrl || '')) {
-      warnings.push(`「${source.name}」的搜索地址是 JavaScript，导入后无法搜索`)
-    }
-    await saveSource(source)
-    ok++
-  }
+  const valid = sources.filter((source) => {
+    if (source.ruleSearch?.bookList || source.ruleExplore?.bookList) return true
+    warnings.push(`「${source.name}」缺少书籍列表规则`)
+    return false
+  })
+  if (!valid.length) throw new Error(warnings[0] || '没有可导入的书源')
+
+  const result = await mergeSources(valid)
   await paintSources(root)
-  if (ok) {
-    toast(`已导入 ${ok} 个书源${warnings.length ? `；${warnings[0]}` : ''}`, warnings.length ? 4200 : 2200)
-  } else {
-    toast(warnings[0] || '没有可导入的书源')
-  }
-  return { count: ok, warnings }
+  const message = importSummary(result)
+  if (notify) toast(warnings.length ? `${message}，另有 ${warnings.length} 个源缺少规则` : message)
+  return { ...result, message }
 }
 
 function openLinkSheet(root) {
@@ -286,12 +287,10 @@ function openLinkSheet(root) {
     btn.disabled = true
     download.hidden = true
     try {
-      const result = await importText(url, root)
-      if (result.count) close()
+      await importText(url, root)
+      close()
     } catch (err) {
-      // 弹层内已有下载出口时不再弹长文案，避免遮挡表单
-      if (err.sourceUrl) toast('无法直连该书源，已提供下载入口', 2600)
-      else toast(err.message, 5200)
+      toast(err.message, 5200)
       if (err.sourceUrl) {
         openLink.href = err.sourceUrl
         copyBtn.dataset.url = err.sourceUrl
@@ -332,10 +331,17 @@ async function openScanSheet(root) {
       </div>
     </div>
   `
+  const camera = new AbortController()
+  let closed = false
+  let handled = false
   const { close } = openSheet({
     title: '扫描书源二维码',
     subtitle: '识别后自动导入，二维码通常在书源详情页',
-    body
+    body,
+    onClose: () => {
+      closed = true
+      camera.abort()
+    }
   })
 
   const panel = body.querySelector('.scan-panel')
@@ -385,28 +391,30 @@ async function openScanSheet(root) {
   })
 
   const handleText = async (text) => {
-    setState('importing', {
-      text: `已识别：${text.slice(0, 56)}${text.length > 56 ? '…' : ''}`,
-      kind: 'info',
-      iconName: 'layers'
-    })
+    if (closed || handled) return
+    handled = true
+    camera.abort()
+    setState('importing', { text: '已识别，正在导入书源…', kind: 'info', iconName: 'layers' })
     hideDownload()
     try {
-      const result = await importText(text, root)
-      setState('ok', { text: `已导入 ${result.count} 个书源`, kind: 'ok', iconName: 'check', pulse: true })
-      setTimeout(close, 1000)
-      return true
+      const result = await importText(text, root, { notify: false })
+      if (!closed) {
+        setState('ok', { text: result.message, kind: 'ok', iconName: 'check', pulse: true })
+        setTimeout(close, 1200)
+      }
     } catch (err) {
+      handled = false
+      if (closed) return
       setState('error', { text: err.message, kind: 'error', iconName: 'info', pulse: true })
       if (err.sourceUrl) showDownload(err.sourceUrl)
-      return false
     }
   }
 
   body.querySelector('[data-act="image"]').addEventListener('click', async () => {
     hideDownload()
     const files = await pickFile({ accept: 'image/*' })
-    if (!files.length) return
+    if (closed || handled || !files.length) return
+    camera.abort()
     try {
       const { decodeQrFromImage } = await import('../ui/scan.js')
       const text = await decodeQrFromImage(files[0])
@@ -429,15 +437,12 @@ async function openScanSheet(root) {
     close()
     openLinkSheet(root)
   })
-  body.querySelector('[data-act="builtin"]').addEventListener('click', () => {
-    close()
-    openBuiltinSheet(root)
-  })
-
   try {
     const { scanQrCode } = await import('../ui/scan.js')
+    if (closed || camera.signal.aborted) return
     setState('scanning', { text: '将二维码放入框内', kind: 'info', iconName: 'qr' })
-    const text = await scanQrCode({ container: body.querySelector('#scan-video') })
+    const text = await scanQrCode({ container: body.querySelector('#scan-video'), signal: camera.signal })
+    if (closed || camera.signal.aborted) return
     if (!text) {
       setState('scanning', {
         text: '已关闭相机。可以从图片识别，或用链接导入。',
@@ -448,6 +453,7 @@ async function openScanSheet(root) {
     }
     await handleText(text)
   } catch (err) {
+    if (closed || camera.signal.aborted) return
     setState('error', {
       text: `相机不可用：${err.message}。可以从图片识别，或用链接导入。`,
       kind: 'error',
@@ -656,15 +662,15 @@ async function openBuiltinSheet(root) {
       btn.disabled = true
       if (end) end.textContent = '导入中…'
       try {
-        const { importBuiltinSource, persistSources } = await import('../sources/seeder.js')
+        const { importBuiltinSource } = await import('../sources/seeder.js')
         const list = await importBuiltinSource(base, item, ({ done, total, count }) => {
           if (end) end.textContent = `${done}/${total}（${count}）`
         })
-        await persistSources(list)
+        const result = await mergeSources(list, { overwrite: false })
         await setSettings({ seededSources: true, seededChunks: 0 })
         close()
         await paintSources(root)
-        toast(`已导入 ${list.length} 个书源`)
+        toast(importSummary(result))
       } catch (err) {
         if (end) end.textContent = '失败'
         toast(`导入失败：${err.message}`)

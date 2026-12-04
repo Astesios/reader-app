@@ -1,5 +1,4 @@
-import { db } from '../storage/db.js'
-import { getSettings, setSettings } from '../storage/repo.js'
+import { getSettings, mergeSources, setSettings } from '../storage/repo.js'
 import { parseBookSources } from './schema.js'
 import { fetchSourcePayload } from './payload.js'
 
@@ -29,14 +28,6 @@ export async function importBuiltinSource(base, item, onProgress) {
   return all
 }
 
-/** 把书源批量写入本机（幂等，重复导入会覆盖同 id） */
-export async function persistSources(list) {
-  if (!list?.length) return 0
-  const stamp = Date.now()
-  await db.sources.bulkPut(list.map((source) => ({ ...source, updatedAt: stamp })))
-  return list.length
-}
-
 /**
  * 首次启动导入默认书源。
  *
@@ -58,7 +49,8 @@ export async function seedDefaultSources() {
     const startAt = Math.min(Number(settings.seededChunks || 0), chunks.length)
     for (let i = startAt; i < chunks.length; i++) {
       const raw = await fetchSourcePayload(`${base}sources/${chunks[i].file}`, { timeout: CHUNK_TIMEOUT })
-      seeded += await persistSources(parseBookSources(raw))
+      const result = await mergeSources(parseBookSources(raw), { overwrite: false })
+      seeded += result.added
       await setSettings({ seededChunks: i + 1 })
     }
     await setSettings({ seededSources: true, seededChunks: 0 })

@@ -13,7 +13,7 @@ Worker 的浏览器访问来源为 `https://astesios.github.io`。如以前端�
 
 ## 当前支持
 
-- `GET /?url=...` 下载 YCKCEO 的单源或合集 JSON，响应上限 3 MiB。内置源库继续使用 GitHub Pages 的 gzip 分片。
+- `GET /?url=...` 下载 YCKCEO 单源或合集、GitHub Raw 和 jsDelivr 的 `/gh/` 文件，响应上限 12 MiB。下载重定向逐跳校验域名和路径。内置源库继续使用 GitHub Pages 的 gzip 分片。
 - `GET /source-hosts` 返回当前允许代发的准确域名。PWA 仅在首次需要代发时读取，随后在当前会话缓存 10 分钟，避免对未配置的书站逐一请求 Worker。
 - `POST /source-request` 代发白名单书站的 GET 和 POST，支持静态搜索请求选项和表单或 JSON 请求体。Worker 最多等待 12 秒，每次响应上限 3 MiB。
 - Worker 只转发 Accept 和 Content-Type 请求头，书源的 Cookie、令牌和自定义授权头留在原有直连路径。在线代理逐跳校验重定向目标。可执行的书源脚本和需要 WebView 的书源仍需独立兼容。

@@ -34,13 +34,13 @@ export class SourceEngine {
   }
 
   /** 搜索 */
-  async search(keyword, { page = 1 } = {}) {
+  async search(keyword, { page = 1, signal } = {}) {
     this.diagnostics = []
     let html, url
     try {
       const request = prepareSearchRequest(this.source, keyword, page, this.headers())
       await this.limit()
-      const response = await requestSource(request.url, request.options)
+      const response = await requestSource(request.url, { ...request.options, timeout: 10000, signal })
       html = response.text
       url = response.url
     } catch (err) {
@@ -131,6 +131,9 @@ export class SourceEngine {
       this.log('ruleToc.chapterList', err, rule.chapterList)
       throw new Error(`目录规则执行失败：${err.message}`)
     }
+    if (!elements.length) {
+      throw new RuleError(rule.chapterList, `「${this.source.name}」的章节列表规则在目录页未匹配到章节`)
+    }
     for (const el of elements) {
       const url = absoluteUrl(this.field(el, rule.chapterUrl || '@href', 'ruleToc.chapterUrl'), tocUrl)
       if (!url) continue
@@ -141,9 +144,8 @@ export class SourceEngine {
     }
     if (!chapters.length) {
       const detail = this.diagnostics.at(-1)?.message
-      throw new RuleError(rule.chapterUrl || rule.chapterList, detail
-        ? `目录未提取到可用章节：${detail}`
-        : '目录规则未提取到有效的章节链接')
+      throw new RuleError(rule.chapterUrl || rule.chapterList,
+        `「${this.source.name}」匹配到 ${elements.length} 条目录项，但未提取到有效的章节链接${detail ? `：${detail}` : ''}`)
     }
     return { chapters, diagnostics: [...this.diagnostics] }
   }

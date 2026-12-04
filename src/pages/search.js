@@ -1,24 +1,14 @@
 import { icon } from '../ui/icons.js'
 import { esc } from '../ui/dom.js'
 import { toast } from '../ui/feedback.js'
-import { navigate } from '../app/router.js'
+import { currentPath, navigate, onRoute } from '../app/router.js'
 import { listSources, saveBook, putChapters, uid, now } from '../storage/repo.js'
 import { SourceEngine } from '../sources/engine.js'
+import { resultPosition, searchRank, searchText } from '../sources/searchResults.js'
 import { db } from '../storage/db.js'
 import { pickCover } from '../reader/cover.js'
 
-const state = {
-  keyword: '',
-  sources: [],
-  selected: new Set(),
-  running: false,
-  results: new Map(), // key -> { item, source }
-  seen: new Set(),
-  done: 0,
-  failed: 0,
-  firstFailure: '',
-  total: 0
-}
+const SEARCH_CONCURRENCY = 8
 
 export async function renderSearch(view) {
   view.innerHTML = `
@@ -38,22 +28,46 @@ export async function renderSearch(view) {
     </div>
   `
 
+  const sources = (await listSources()).filter((source) => source.enabled !== false)
+  if (!view.isConnected || currentPath() !== '/search') return
+  const selected = new Set(sources.filter((source) => source.searchUrl).map((source) => source.id))
+  let active
+  const cancelSearch = () => active?.controller.abort()
+  const unsubscribe = onRoute((path) => {
+    if (path === '/search') return
+    cancelSearch()
+    window.removeEventListener('pagehide', cancelSearch)
+    unsubscribe()
+  })
+  window.addEventListener('pagehide', cancelSearch, { once: true })
+
   view.querySelector('#search-back').addEventListener('click', () => navigate('/shelf'))
   view.querySelector('#search-cancel').addEventListener('click', () => navigate('/shelf'))
   const input = view.querySelector('#search-input')
   input.focus()
-  input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') runSearch(view, input.value.trim())
+  input.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return
+    const keyword = input.value.trim()
+    if (!keyword) return
+    const enabled = sources.filter((source) => selected.has(source.id))
+    if (!enabled.length) return toast('先选择至少一个书源')
+    const signature = JSON.stringify([keyword, enabled.map((source) => source.id)])
+    if (active?.signature === signature) return
+    cancelSearch()
+    const session = { controller: new AbortController(), signature }
+    active = session
+    runSearch(view, keyword, enabled, session.controller.signal).catch((error) => {
+      if (!session.controller.signal.aborted && currentPath() === '/search') toast(error.message)
+    }).finally(() => {
+      if (active === session) session.signature = null
+    })
   })
-
-  state.sources = (await listSources()).filter((s) => s.enabled !== false)
-  state.selected = new Set(state.sources.filter((s) => s.searchUrl).map((s) => s.id))
-  paintSourceChips(view)
+  paintSourceChips(view, sources, selected)
 }
 
-function paintSourceChips(view) {
+function paintSourceChips(view, sources, selected) {
   const box = view.querySelector('#search-sources')
-  if (!state.sources.length) {
+  if (!sources.length) {
     box.innerHTML = `<div class="search-hint-row">还没有书源，<button id="go-sources">去导入</button></div>`
     box.querySelector('#go-sources')?.addEventListener('click', () => navigate('/sources'))
     return
@@ -61,9 +75,9 @@ function paintSourceChips(view) {
   box.innerHTML = `
     <span class="chips-label">书源</span>
     <div class="chips">
-      ${state.sources
+      ${sources
         .map(
-          (s) => `<button class="chip" data-id="${esc(s.id)}" aria-pressed="${state.selected.has(s.id)}">${esc(s.name)}</button>`
+          (s) => `<button class="chip" data-id="${esc(s.id)}" aria-pressed="${selected.has(s.id)}">${esc(s.name)}</button>`
         )
         .join('')}
     </div>
@@ -71,27 +85,16 @@ function paintSourceChips(view) {
   box.querySelectorAll('.chip').forEach((chip) => {
     chip.addEventListener('click', () => {
       const id = chip.dataset.id
-      if (state.selected.has(id)) state.selected.delete(id)
-      else state.selected.add(id)
-      chip.setAttribute('aria-pressed', String(state.selected.has(id)))
+      if (selected.has(id)) selected.delete(id)
+      else selected.add(id)
+      chip.setAttribute('aria-pressed', String(selected.has(id)))
     })
   })
 }
 
-async function runSearch(view, keyword) {
-  if (!keyword || state.running) return
-  state.keyword = keyword
-  const sources = state.sources.filter((s) => state.selected.has(s.id))
-  if (!sources.length) return toast('先选择至少一个书源')
-
-  state.running = true
-  state.results.clear()
-  state.seen.clear()
-  state.done = 0
-  state.failed = 0
-  state.firstFailure = ''
-  state.total = sources.length
-
+async function runSearch(view, keyword, sources, signal) {
+  const search = { results: new Map(), ordered: [], done: 0, failed: 0, firstFailure: '', total: sources.length }
+  const query = searchText(keyword)
   const body = view.querySelector('#search-body')
   body.innerHTML = `
     <div class="result-status" id="result-status">
@@ -108,14 +111,14 @@ async function runSearch(view, keyword) {
 
   list.addEventListener('click', async (event) => {
     const row = event.target.closest('.result-row')
-    if (!row) return
-    const entry = state.results.get(row.dataset.key)
+    if (!row || row.classList.contains('busy') || signal.aborted) return
+    const entry = search.results.get(row.dataset.key)
     if (!entry) return
     row.classList.add('busy')
     try {
       const book = await addToShelf(entry.source, entry.item)
       toast(`《${book.title}》已加入书架`)
-      navigate(`/book/${book.id}`)
+      if (!signal.aborted && currentPath() === '/search') navigate(`/book/${book.id}`)
     } catch (err) {
       toast(err.message)
     } finally {
@@ -123,46 +126,46 @@ async function runSearch(view, keyword) {
     }
   })
 
-  const queue = [...sources]
-  const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
-    while (queue.length) {
-      const source = queue.shift()
+  let nextSource = 0
+  const workers = Array.from({ length: Math.min(SEARCH_CONCURRENCY, sources.length) }, async () => {
+    while (!signal.aborted && nextSource < sources.length) {
+      const source = sources[nextSource++]
       try {
-        const res = await new SourceEngine(source).search(keyword)
-        appendResults(list, source, res.items)
-      } catch (err) {
-        state.failed++
-        state.firstFailure ||= `${source.name}：${err.message}`
-        console.warn(`[search] ${source.name}: ${err.message}`)
-      } finally {
-        state.done++
-        updateStatus(statusText, statusBox, false)
+        const response = await new SourceEngine(source).search(keyword, { signal })
+        if (signal.aborted) return
+        insertResults(list, source, response.items, search, query)
+      } catch (error) {
+        if (signal.aborted) return
+        search.failed++
+        search.firstFailure ||= `${source.name}：${error.message}`
+        console.warn(`[search] ${source.name}: ${error.message}`)
       }
+      search.done++
+      updateStatus(statusText, statusBox, search)
     }
   })
 
   await Promise.all(workers)
-  state.running = false
-  updateStatus(statusText, statusBox, true)
-  if (!state.results.size) {
+  if (signal.aborted) return
+  updateStatus(statusText, statusBox, search, true)
+  if (!search.results.size) {
     const empty = body.querySelector('#search-empty')
-    if (state.firstFailure) {
-      empty.querySelector('p').textContent = state.failed === state.total
-        ? state.firstFailure
-        : `部分书源失败，例如 ${state.firstFailure}`
+    if (search.firstFailure) {
+      empty.querySelector('p').textContent = search.failed === search.total
+        ? search.firstFailure
+        : `部分书源失败，例如 ${search.firstFailure}`
     }
     empty.hidden = false
   }
 }
 
-/** 每搜到一本就追加一行，不等全部完成 */
-function appendResults(list, source, items) {
-  const frag = document.createDocumentFragment()
+/** 每批结果到达时插入对应名次，避免等待最慢的书源。 */
+function insertResults(list, source, items, search, query) {
   for (const item of items) {
-    const key = `${item.name}|${item.author || ''}`
-    if (state.seen.has(key)) continue
-    state.seen.add(key)
-    state.results.set(key, { item, source })
+    const rank = searchRank(query, item)
+    const { key } = rank
+    if (search.results.has(key)) continue
+    search.results.set(key, { item, source })
 
     const row = document.createElement('button')
     row.className = 'result-row'
@@ -178,21 +181,22 @@ function appendResults(list, source, items) {
       </span>
       <span class="result-mark">加入书架</span>
     `
-    frag.appendChild(row)
+    const position = resultPosition(search.ordered, rank)
+    search.ordered.splice(position, 0, rank)
+    list.insertBefore(row, list.children[position] || null)
   }
-  if (frag.childNodes.length) list.appendChild(frag)
 }
 
-function updateStatus(textEl, box, finished) {
-  const count = state.results.size
+function updateStatus(textEl, box, search, finished = false) {
+  const count = search.results.size
   if (finished) {
     box.classList.add('is-done')
     box.querySelector('.spinner')?.remove()
-    const failed = state.failed ? ` · ${state.failed} 个源失败` : ''
+    const failed = search.failed ? ` · ${search.failed} 个源失败` : ''
     textEl.textContent = count ? `共 ${count} 本${failed}` : `没有找到结果${failed}`
     return
   }
-  textEl.textContent = `已找到 ${count} 本 · ${state.done}/${state.total} 个书源`
+  textEl.textContent = `已找到 ${count} 本 · ${search.done}/${search.total} 个书源`
 }
 
 export async function addToShelf(source, item) {
