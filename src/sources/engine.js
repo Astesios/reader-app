@@ -1,5 +1,5 @@
 import { getString, getElements, absoluteUrl, RuleError } from './rules.js'
-import { rateLimiter } from './fetcher.js'
+import { assertRequestActive, rateLimiter } from './fetcher.js'
 import { requestSource } from './sourceRequest.js'
 import { prepareSearchRequest } from './searchRequest.js'
 import { validateSource, findJsRules } from './schema.js'
@@ -34,13 +34,13 @@ export class SourceEngine {
   }
 
   /** 搜索 */
-  async search(keyword, { page = 1, signal } = {}) {
+  async search(keyword, { page = 1, signal, timeout = 10000 } = {}) {
     this.diagnostics = []
     let html, url
     try {
       const request = prepareSearchRequest(this.source, keyword, page, this.headers())
       await this.limit()
-      const response = await requestSource(request.url, { ...request.options, timeout: 10000, signal })
+      const response = await requestSource(request.url, { ...request.options, timeout, signal })
       html = response.text
       url = response.url
     } catch (err) {
@@ -83,7 +83,7 @@ export class SourceEngine {
   }
 
   /** 书籍详情 */
-  async bookInfo(bookUrl) {
+  async bookInfo(bookUrl, { signal, timeout } = {}) {
     this.diagnostics = []
     const rule = this.source.ruleBookInfo || {}
     bookUrl = absoluteUrl(bookUrl)
@@ -91,7 +91,7 @@ export class SourceEngine {
     let html
     try {
       await this.limit()
-      const response = await requestSource(bookUrl, { headers: this.headers() })
+      const response = await requestSource(bookUrl, { headers: this.headers(), signal, timeout })
       html = response.text
       bookUrl = response.url
     } catch (err) {
@@ -110,13 +110,13 @@ export class SourceEngine {
   }
 
   /** 目录 */
-  async toc(tocUrl) {
+  async toc(tocUrl, { signal, timeout } = {}) {
     this.diagnostics = []
     const rule = this.source.ruleToc || {}
     let html
     try {
       await this.limit()
-      const response = await requestSource(tocUrl, { headers: this.headers() })
+      const response = await requestSource(tocUrl, { headers: this.headers(), signal, timeout })
       html = response.text
       tocUrl = response.url
     } catch (err) {
@@ -151,7 +151,7 @@ export class SourceEngine {
   }
 
   /** 正文（支持 nextContentUrl 分页拼接） */
-  async content(chapterUrl, { maxPages = 5 } = {}) {
+  async content(chapterUrl, { maxPages = 5, signal, timeout } = {}) {
     this.diagnostics = []
     const rule = this.source.ruleContent || {}
     let url = chapterUrl
@@ -163,12 +163,13 @@ export class SourceEngine {
       let html
       try {
         await this.limit()
-        const response = await requestSource(url, { headers: this.headers() })
+        const response = await requestSource(url, { headers: this.headers(), signal, timeout })
         html = response.text
         url = response.url
         seen.add(url)
       } catch (err) {
         this.log('content', err, url)
+        assertRequestActive(signal)
         if (page === 0) throw err
         break
       }

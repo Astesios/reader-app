@@ -14,6 +14,7 @@ import {
 import { db } from '../storage/db.js'
 import { Paginator, estimateGlobalPercent } from '../reader/paginator.js'
 import { resolveChapter } from '../reader/chapterResolver.js'
+import { assertRequestActive } from '../sources/fetcher.js'
 import DOMPurify from 'dompurify'
 
 const state = {
@@ -33,17 +34,24 @@ const state = {
 
 let rootEl = null
 let cleanupFns = []
+let routeSignal
+let chapterRequest
 
-export async function mountReader(container, { bookId, chapter }) {
+export async function mountReader(container, { bookId, chapter, signal }) {
   const book = await getBook(bookId)
+  assertRequestActive(signal)
   if (!book) {
     container.innerHTML = `<div class="empty" style="padding-top:120px">${icon('info')}<p>找不到这本书。</p></div>`
     return () => {}
   }
   const settings = await getSettings()
   const progress = await getProgress(bookId)
+  assertRequestActive(signal)
 
+  routeSignal = signal
   state.book = book
+  state.chapter = null
+  state.contentSourceId = null
   state.settings = settings
   const initialChapter =
     chapter != null && chapter !== '' ? Number(chapter) : (progress?.chapterIndex ?? book.currentChapter ?? 0)
@@ -98,12 +106,15 @@ export async function mountReader(container, { bookId, chapter }) {
   })
 
   bindEvents()
-  startHistory()
-  await document.fonts?.ready
-  await openChapter(state.chapterIndex, { offset: state.offset, first: true })
+  const mountedRoot = rootEl
+  startHistory().catch(console.warn)
+  Promise.resolve(document.fonts?.ready).then(() => {
+    if (rootEl !== mountedRoot || signal?.aborted || chapterRequest || state.chapter) return
+    return openChapter(state.chapterIndex, { offset: state.offset, first: true })
+  }).catch(console.warn)
 
   return () => {
-    teardown()
+    if (rootEl === mountedRoot) return teardown()
   }
 }
 
@@ -123,19 +134,38 @@ function applySettingsToDom() {
 async function openChapter(index, { offset = 0, first = false } = {}) {
   const book = state.book
   const total = book.totalChapters || 1
-  if (index < 0 || index >= total) return
-  state.chapterIndex = index
+  if (index < 0 || index >= total || routeSignal?.aborted || chapterRequest?.index === index) return
+
+  chapterRequest?.controller.abort()
+  const request = { index, controller: new AbortController() }
+  chapterRequest = request
+  const parent = routeSignal
+  const cancel = () => request.controller.abort()
+  parent?.addEventListener('abort', cancel, { once: true })
+
   showChapterHint('正在获取章节…', 1200)
-  let chapter
+  let result
   try {
-    const result = await resolveChapter(book, index)
-    chapter = result.chapter
-    if (result.from === 'network') hideChapterHint()
-  } catch (err) {
-    hideChapterHint()
-    toast(err.message || '章节获取失败')
+    result = await resolveChapter(book, index, {
+      signal: request.controller.signal,
+      onFallback: () => showChapterHint('当前书源无法读取，正在查找同一章节…')
+    })
+    assertRequestActive(request.controller.signal)
+  } catch (error) {
+    if (!request.controller.signal.aborted && chapterRequest === request) {
+      hideChapterHint()
+      toast(error.message || '章节获取失败')
+    }
     return
+  } finally {
+    parent?.removeEventListener('abort', cancel)
+    if (chapterRequest === request) chapterRequest = null
   }
+  const { chapter, alternate } = result
+  hideChapterHint()
+  if (alternate && chapter.sourceId !== state.contentSourceId) toast(`已切换到「${alternate}」读取本章`)
+  state.contentSourceId = chapter.sourceId || book.sourceId
+  state.chapterIndex = index
   state.chapter = chapter
   state.offset = offset
   renderChapter(chapter)
@@ -203,7 +233,7 @@ function scheduleSave(delay = 500) {
 
 async function saveNow() {
   const book = state.book
-  if (!book) return
+  if (!book || !state.chapter) return
   const chapter = state.chapter
   const paginator = state.paginator
   let offset = state.offset
@@ -357,8 +387,9 @@ function bindEvents() {
   document.addEventListener('keydown', onKey)
 
   rootEl.querySelector('#reader-back').addEventListener('click', async () => {
+    const book = state.book
     await saveNow()
-    navigate(`/book/${state.book.id}`)
+    if (state.book === book) navigate(`/book/${book.id}`)
   })
   rootEl.querySelector('#reader-toc').addEventListener('click', openToc)
   rootEl.querySelector('#reader-bookmark').addEventListener('click', addBookmarkFromReader)
@@ -565,17 +596,21 @@ function openReaderSettings() {
 
 /* ---------------- 历史 ---------------- */
 async function startHistory() {
-  state.historyId = await addHistory({
+  const mountedRoot = rootEl
+  const id = await addHistory({
     bookId: state.book.id,
     title: state.book.title,
     chapterIndex: state.chapterIndex,
     startedAt: Date.now()
   })
+  if (rootEl === mountedRoot) state.historyId = id
+  else await db.readingHistory.update(id, { endedAt: Date.now() })
 }
+
 async function endHistory() {
-  if (!state.historyId) return
-  await db.readingHistory.update(state.historyId, { endedAt: Date.now() })
+  const id = state.historyId
   state.historyId = null
+  if (id) await db.readingHistory.update(id, { endedAt: Date.now() })
 }
 
 let hintTimer = 0
@@ -603,13 +638,19 @@ function debounce(fn, wait) {
 }
 
 async function teardown() {
+  chapterRequest?.controller.abort()
+  chapterRequest = null
+  routeSignal = null
   clearTimeout(state.saveTimer)
-  await saveNow().catch(() => {})
-  endHistory()
+  hideChapterHint()
+  const saving = Promise.allSettled([saveNow(), endHistory()])
   cleanupFns.forEach((fn) => fn())
   cleanupFns = []
   state.paginator?.destroy()
-  if (rootEl) rootEl.remove()
+  state.paginator = null
+  rootEl?.remove()
   rootEl = null
   state.book = null
+  state.chapter = null
+  await saving
 }

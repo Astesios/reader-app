@@ -4,6 +4,8 @@ import { toast } from '../ui/feedback.js'
 import { currentPath, navigate, onRoute } from '../app/router.js'
 import { listSources, saveBook, putChapters, uid, now } from '../storage/repo.js'
 import { SourceEngine } from '../sources/engine.js'
+import { assertRequestActive } from '../sources/fetcher.js'
+import { bookCandidate, loadSourceCatalog, mergeBookCandidates, normalizeAuthor, recoverBook, sameBook } from '../sources/bookSources.js'
 import { resultPosition, searchRank, searchText } from '../sources/searchResults.js'
 import { db } from '../storage/db.js'
 import { pickCover } from '../reader/cover.js'
@@ -116,11 +118,16 @@ async function runSearch(view, keyword, sources, signal) {
     if (!entry) return
     row.classList.add('busy')
     try {
-      const book = await addToShelf(entry.source, entry.item)
+      const book = await addToShelf(entry.source, entry.item, {
+        getCandidates: () => entry.candidates,
+        sources,
+        signal,
+        onFallback: () => toast('原书源不可用，正在查找其他来源…')
+      })
       toast(`《${book.title}》已加入书架`)
       if (!signal.aborted && currentPath() === '/search') navigate(`/book/${book.id}`)
     } catch (err) {
-      toast(err.message)
+      if (!signal.aborted) toast(err.message)
     } finally {
       row.classList.remove('busy')
     }
@@ -163,9 +170,18 @@ async function runSearch(view, keyword, sources, signal) {
 function insertResults(list, source, items, search, query) {
   for (const item of items) {
     const rank = searchRank(query, item)
-    const { key } = rank
-    if (search.results.has(key)) continue
-    search.results.set(key, { item, source })
+    const author = normalizeAuthor(item.author)
+    const key = author ? JSON.stringify([rank.title, author]) : JSON.stringify([rank.title, source.id, item.bookUrl])
+    const candidate = bookCandidate(source, item)
+    const existing = search.results.get(key)
+    if (existing) {
+      if (sameBook(existing.item, item)) {
+        existing.candidates = mergeBookCandidates(existing.candidates, [candidate])
+        const count = existing.candidates.length
+        if (count > 1) existing.label.textContent = `${existing.source.name} · ${count} 个来源`
+      }
+      continue
+    }
 
     const row = document.createElement('button')
     row.className = 'result-row'
@@ -177,10 +193,11 @@ function insertResults(list, source, items, search, query) {
       <span class="result-main">
         <span class="result-title">${esc(item.name)}</span>
         <span class="result-sub">${esc(item.author || '佚名')}${item.kind ? ` · ${esc(item.kind)}` : ''}</span>
-        <span class="result-sub">${esc(source.name)}</span>
+        <span class="result-sub" data-source-label>${esc(source.name)}</span>
       </span>
       <span class="result-mark">加入书架</span>
     `
+    search.results.set(key, { item, source, candidates: [candidate], label: row.querySelector('[data-source-label]') })
     const position = resultPosition(search.ordered, rank)
     search.ordered.splice(position, 0, rank)
     list.insertBefore(row, list.children[position] || null)
@@ -199,43 +216,81 @@ function updateStatus(textEl, box, search, finished = false) {
   textEl.textContent = `已找到 ${count} 本 · ${search.done}/${search.total} 个书源`
 }
 
-export async function addToShelf(source, item) {
-  const existing = await db.books.where('title').equals(item.name).first()
-  if (existing && existing.sourceId === source.id) {
-    return existing
+export async function addToShelf(source, item, { getCandidates = () => [], sources, signal, onFallback } = {}) {
+  const primary = bookCandidate(source, item)
+  const candidateList = () => mergeBookCandidates([primary], getCandidates())
+  const identity = { title: item.name, author: item.author }
+  const sameShelfBook = (book) => Boolean(book.sourceId) && (
+    (book.sourceId === source.id && book.bookUrl === item.bookUrl) ||
+    sameBook({ title: book.sourceMatchTitle || book.title, author: book.sourceMatchAuthor || book.author }, identity)
+  )
+  const findExisting = () => db.books.filter(sameShelfBook).first()
+  const attachCandidates = async (existing, candidates) => {
+    const sourceCandidates = mergeBookCandidates(existing.sourceCandidates || [], candidates)
+    await db.books.update(existing.id, { sourceCandidates })
+    return { ...existing, sourceCandidates }
   }
-  const engine = new SourceEngine(source)
-  const info = await engine.bookInfo(item.bookUrl)
-  const toc = await engine.toc(info.book.tocUrl || item.bookUrl)
+
+  const existing = await findExisting()
+  assertRequestActive(signal)
+  if (existing) return db.transaction('rw', db.books, async () => {
+    const current = await db.books.get(existing.id)
+    if (!current) throw new Error('这本书已从书架移除')
+    return attachCandidates(current, candidateList())
+  })
+
+  let selected = primary
+  let catalog, recovered
+  try {
+    catalog = await loadSourceCatalog(source, primary, { signal })
+  } catch (error) {
+    assertRequestActive(signal)
+    recovered = await recoverBook(identity, {
+      candidates: candidateList(), excluded: [source.id], sources, signal, onFallback,
+      attempt: async (alternate, candidate, requestSignal) => ({
+        catalog: await loadSourceCatalog(alternate, candidate, { expected: identity, signal: requestSignal })
+      })
+    })
+    if (!recovered) throw new Error(`${error.message}，未找到可用的同书来源`)
+    selected = recovered.candidate
+    catalog = recovered.catalog
+  }
+  assertRequestActive(signal)
+
+  const { book: info, chapters } = catalog
   const id = uid('book')
   const stamp = now()
   const book = {
     id,
-    title: info.book.name || item.name,
-    author: info.book.author || item.author || '佚名',
-    intro: info.book.intro || item.intro || '',
-    kind: info.book.kind || item.kind || '',
-    cover: info.book.coverUrl || item.coverUrl || null,
-    coverBg: pickCover((info.book.name || item.name) + (item.author || '')),
+    title: info.name || item.name,
+    author: info.author || item.author || '佚名',
+    intro: info.intro || item.intro || '',
+    kind: info.kind || item.kind || '',
+    cover: info.coverUrl || item.coverUrl || null,
+    coverBg: pickCover((info.name || item.name) + (item.author || '')),
     status: 'reading',
     progress: 0,
     currentChapter: 0,
-    currentChapterTitle: toc.chapters[0]?.title || '第一章',
-    totalChapters: toc.chapters.length,
-    toc: toc.chapters.map((c) => ({ index: c.index, title: c.title, url: c.url })),
-    sourceId: source.id,
-    bookUrl: item.bookUrl,
+    currentChapterTitle: chapters[0].title,
+    totalChapters: chapters.length,
+    toc: chapters.map(({ index, title, url }) => ({ index, title, url })),
+    sourceId: selected.sourceId,
+    bookUrl: selected.bookUrl,
+    sourceMatchTitle: item.name,
+    sourceMatchAuthor: normalizeAuthor(item.author) ? item.author : info.author,
+    sourceCandidates: mergeBookCandidates(recovered?.candidates || [], candidateList()),
     origin: 'source',
     createdAt: stamp,
     updatedAt: stamp,
     lastReadAt: stamp
   }
-  await db.transaction('rw', db.books, db.chapters, async () => {
+  return db.transaction('rw', db.books, db.chapters, async () => {
+    const concurrent = await findExisting()
+    assertRequestActive(signal)
+    if (concurrent) return attachCandidates(concurrent, book.sourceCandidates)
     await saveBook(book)
-    await putChapters(
-      id,
-      toc.chapters.map((c) => ({ title: c.title, content: '', url: c.url, source: 'source' }))
-    )
+    await putChapters(id, chapters.map(({ title, url }) => ({ title, content: '', url, source: 'source' })))
+    assertRequestActive(signal)
+    return book
   })
-  return book
 }

@@ -23,6 +23,7 @@ import { esc } from './ui/dom.js'
 
 const app = document.getElementById('app')
 let disposeReader = null
+let readerMount = null
 let renderSeq = 0
 
 const PAGES = {
@@ -37,18 +38,30 @@ async function render() {
   const seq = ++renderSeq
   const { path, params } = parseHash()
 
+  readerMount?.abort()
+  readerMount = null
+  const previousReader = disposeReader
+  disposeReader = null
+  await previousReader?.()
+  if (seq !== renderSeq) return
+
   // 阅读器全屏，不显示 TabBar
   if (path.startsWith('/read/')) {
-    await disposeReader?.()
-    disposeReader = null
+    const controller = new AbortController()
+    readerMount = controller
     const bookId = path.split('/')[2]
     app.innerHTML = ''
-    disposeReader = await mountReader(app, { bookId, chapter: params.c })
+    try {
+      const dispose = await mountReader(app, { bookId, chapter: params.c, signal: controller.signal })
+      if (seq === renderSeq) disposeReader = dispose
+      else await dispose?.()
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        app.innerHTML = `<div class="empty" style="padding-top:120px">${icon('info')}<p>${esc(error.message)}</p></div>`
+      }
+    }
     return
   }
-
-  await disposeReader?.()
-  disposeReader = null
 
   // 旧页面先淡出，避免内容瞬间被替换
   const oldView = app.querySelector('#view')

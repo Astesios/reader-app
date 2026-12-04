@@ -164,8 +164,21 @@ export async function mergeSources(sources = [], { overwrite = true } = {}) {
     const result = reconcileSources(await db.sources.toArray(), sources, { stamp: now(), overwrite })
     if (result.duplicates.size) {
       const oldIds = [...result.duplicates.keys()]
-      await db.books.where('sourceId').anyOf(oldIds).modify((book) => {
-        book.sourceId = result.duplicates.get(book.sourceId)
+      await db.books.toCollection().modify((book) => {
+        const primary = result.duplicates.get(book.sourceId)
+        const preferred = result.duplicates.get(book.preferredSourceId)
+        const candidates = book.sourceCandidates || []
+        if (!primary && !preferred && !candidates.some(({ sourceId }) => result.duplicates.has(sourceId))) return false
+        if (primary) book.sourceId = primary
+        if (preferred) book.preferredSourceId = preferred
+        if (candidates.length) {
+          const retained = new Map()
+          for (const candidate of candidates) {
+            const sourceId = result.duplicates.get(candidate.sourceId) || candidate.sourceId
+            if (!retained.has(sourceId)) retained.set(sourceId, { ...candidate, sourceId })
+          }
+          book.sourceCandidates = [...retained.values()]
+        }
       })
       await db.subscriptionCache.toCollection().modify((cached) => {
         if (!Array.isArray(cached.sourceIds) || !cached.sourceIds.some((id) => result.duplicates.has(id))) return false
