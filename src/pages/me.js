@@ -276,7 +276,7 @@ function hostOf(url) {
 function openProxySheet(root) {
   const wrap = document.createElement('div')
   wrap.innerHTML = `
-    <p class="proxy-intro">只用于下载书源 JSON，不代理书源的搜索与正文请求，因此授权 Token 不会经过代理。地址与口令只保存在本机。</p>
+    <p class="proxy-intro">用于书源下载和在线阅读。普通 HTTPS 请求优先直连，跨域 POST 和 HTTP 书源使用代理。地址与口令保存在本机。</p>
     <label class="proxy-label">代理地址</label>
     <input class="field" id="proxy-url" placeholder="https://your-worker.workers.dev" autocapitalize="off" autocorrect="off" spellcheck="false" />
     <label class="proxy-label">访问口令</label>

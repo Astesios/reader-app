@@ -1,10 +1,12 @@
-import { getList, getString, getElements, absoluteUrl } from './rules.js'
-import { fetchText, FetchError, rateLimiter, sniffCharset, decodeBuffer } from './fetcher.js'
+import { getString, getElements, absoluteUrl } from './rules.js'
+import { rateLimiter } from './fetcher.js'
+import { requestSource } from './sourceRequest.js'
+import { prepareSearchRequest } from './searchRequest.js'
 import { validateSource, findJsRules } from './schema.js'
 
 /**
  * 书源执行引擎：搜索 → 详情 → 目录 → 正文。
- * 规则完全按 Legado 书源字段执行；@js: 规则会被跳过并记录诊断。
+ * 按已支持的 Legado 书源字段执行；@js: 规则会被跳过并记录诊断。
  */
 export class SourceEngine {
   constructor(source) {
@@ -31,46 +33,16 @@ export class SourceEngine {
     return h
   }
 
-  buildUrl(template, vars = {}) {
-    let url = String(template || '')
-    url = url.replace(/\{\{\s*(key|searchKey|page)\s*\}\}/g, (_, name) => {
-      const v = vars[name === 'searchKey' ? 'key' : name]
-      return encodeURIComponent(v ?? '')
-    })
-    url = url.replace(/\{\{\s*([^}]+)\s*\}\}/g, (_, expr) => {
-      throw new Error(`searchUrl 使用了不支持的模板表达式 {{${expr}}}（需要 JS 执行）`)
-    })
-    return url
-  }
-
-  /** Legado 允许 searchUrl 后面接 ,{"method":"POST",...} 选项 */
-  splitOptions(raw) {
-    const idx = String(raw).indexOf(',{')
-    if (idx === -1) return { url: raw, options: null }
-    try {
-      return { url: raw.slice(0, idx), options: JSON.parse(raw.slice(idx + 1)) }
-    } catch {
-      return { url: raw, options: null }
-    }
-  }
-
   /** 搜索 */
   async search(keyword, { page = 1 } = {}) {
     this.diagnostics = []
-    if (!this.source.searchUrl) throw new Error('该书源没有配置 searchUrl')
-    const { url: rawUrl, options } = this.splitOptions(this.source.searchUrl)
-    if (/^\s*@js\s*:/i.test(rawUrl) || /^\s*<js>/i.test(rawUrl)) {
-      throw new Error('该源搜索使用 JavaScript 规则，纯前端无法执行')
-    }
-    if (options?.method && String(options.method).toUpperCase() !== 'GET') {
-      throw new Error(`该源使用 ${options.method} 搜索请求，纯前端暂不支持`)
-    }
-    // 相对路径（如 /search/?keyword=）必须拼上书源站点，否则会打到本站导致 404
-    const url = absoluteUrl(this.buildUrl(rawUrl, { key: keyword, page }), this.source.url)
-    await this.limit()
-    let html
+    let html, url
     try {
-      html = await fetchText(url, { headers: this.headers() })
+      const request = prepareSearchRequest(this.source, keyword, page, this.headers())
+      await this.limit()
+      const response = await requestSource(request.url, request.options)
+      html = response.text
+      url = response.url
     } catch (err) {
       this.log('searchUrl', err, this.source.searchUrl)
       throw err
@@ -105,7 +77,9 @@ export class SourceEngine {
     let html
     try {
       await this.limit()
-      html = await fetchText(bookUrl, { headers: this.headers() })
+      const response = await requestSource(bookUrl, { headers: this.headers() })
+      html = response.text
+      bookUrl = response.url
     } catch (err) {
       this.log('bookInfo', err, bookUrl)
       throw err
@@ -128,7 +102,9 @@ export class SourceEngine {
     let html
     try {
       await this.limit()
-      html = await fetchText(tocUrl, { headers: this.headers() })
+      const response = await requestSource(tocUrl, { headers: this.headers() })
+      html = response.text
+      tocUrl = response.url
     } catch (err) {
       this.log('toc', err, tocUrl)
       throw err
@@ -165,7 +141,10 @@ export class SourceEngine {
       let html
       try {
         await this.limit()
-        html = await fetchText(url, { headers: this.headers() })
+        const response = await requestSource(url, { headers: this.headers() })
+        html = response.text
+        url = response.url
+        seen.add(url)
       } catch (err) {
         this.log('content', err, url)
         if (page === 0) throw err

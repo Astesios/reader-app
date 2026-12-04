@@ -13,7 +13,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
  * 拉取文本资源，处理编码、超时、重试与可诊断错误。
  * 纯前端无法绕过 CORS：这里的错误会明确区分「跨域被拒」与「站点不可达」。
  */
-export async function fetchText(url, options = {}) {
+export async function fetchText(url, options) {
+  return (await fetchTextResponse(url, options)).text
+}
+
+export async function fetchTextResponse(url, options = {}) {
   const {
     headers = {},
     timeout = 15000,
@@ -39,14 +43,16 @@ export async function fetchText(url, options = {}) {
         credentials: 'omit',
         referrerPolicy: 'no-referrer'
       })
-      clearTimeout(timer)
       if (!res.ok) {
-        throw new FetchError('http', `站点返回 HTTP ${res.status}`, url)
+        const proxyError = res.headers.get('x-reader-proxy-error')
+        throw new FetchError(proxyError ? 'proxy' : 'http', proxyError || `站点返回 HTTP ${res.status}`, url)
       }
       const buffer = await res.arrayBuffer()
-      return decodeBuffer(buffer, encoding || charsetOf(res.headers.get('content-type')))
+      const head = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 4096))
+      const charset = encoding || charsetOf(res.headers.get('content-type')) || sniffCharset(new TextDecoder().decode(head))
+      const text = decodeBuffer(buffer, charset)
+      return { text, url: res.url || url, headers: res.headers }
     } catch (err) {
-      clearTimeout(timer)
       lastError = err
       if (err.name === 'AbortError') {
         lastError = new FetchError('timeout', '请求超时', url)
@@ -56,12 +62,14 @@ export async function fetchText(url, options = {}) {
       } else if (err instanceof TypeError) {
         lastError = new FetchError(
           'cors',
-          '无法访问该书源：跨域被拒绝或站点不可达（纯前端无法代理）',
+          '无法访问该书源：跨域被拒绝或站点不可达',
           url
         )
       }
-      if (attempt < retries) await sleep(400 * (attempt + 1))
+    } finally {
+      clearTimeout(timer)
     }
+    if (attempt < retries) await sleep(400 * (attempt + 1))
   }
   throw lastError
 }

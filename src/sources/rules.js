@@ -202,6 +202,7 @@ export function jsonPath(data, path) {
 }
 
 function jsonSelect(data, path) {
+  if (typeof data === 'string' && /^\s*[\[{]/.test(data)) data = JSON.parse(data)
   const p = String(path || '').trim()
 
   // $..key[*] / $..key：递归下降

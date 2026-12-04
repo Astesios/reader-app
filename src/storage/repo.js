@@ -17,7 +17,7 @@ export const DEFAULT_SETTINGS = {
   pageAnimation: 'slide', // slide | fade | none
   readerPadding: 22,
   keepScreenOn: false,
-  // 可选：书源 JSON 下载代理（仅下载 JSON，不代理书源运行时请求）
+  // 可选：书源代理设置，由下载和在线阅读共用
   proxyUrl: '',
   proxyKey: '',
   // 是否已导入过默认书源（清空数据时重置）
